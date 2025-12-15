@@ -1,0 +1,166 @@
+mod db;
+
+use db::{Database, Doklad, Rok, Zamestnanec};
+use std::sync::OnceLock;
+use tauri::Manager;
+
+static DB: OnceLock<Database> = OnceLock::new();
+
+#[tauri::command]
+fn init_db(app_handle: tauri::AppHandle) -> Result<(), String> {
+    let data_dir = app_handle
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?;
+
+    std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+
+    let db_path = data_dir.join("rekredb.db");
+    let db = Database::new(db_path).map_err(|e| e.to_string())?;
+    DB.get_or_init(|| db);
+
+    Ok(())
+}
+
+#[tauri::command]
+fn add_zamestnanec(meno: String, priezvisko: String) -> Result<(), String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .add_zamestnanec(&meno, &priezvisko)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn edit_zamestnanec(id: i32, meno: String, priezvisko: String) -> Result<(), String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .edit_zamestnanec(id, &meno, &priezvisko)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_zamestnanec(id: i32) -> Result<(), String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .remove_zamestnanec(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_zamestnanec(id: i32) -> Result<Zamestnanec, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_zamestnanec(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_zamestnanci() -> Result<Vec<Zamestnanec>, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_zamestnanci()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_doklad(
+    suma: f64,
+    preplatene: f64,
+    datum: String,
+    schvalene: String,
+    poznamka: String,
+    rok: i32,
+    zam_id: i32,
+) -> Result<(), String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .add_doklad(suma, preplatene, &datum, &schvalene, &poznamka, rok, zam_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_doklad(
+    id: i32,
+    suma: f64,
+    preplatene: f64,
+    datum: String,
+    schvalene: String,
+    poznamka: String,
+    rok: i32,
+) -> Result<(), String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .update_doklad(id, suma, preplatene, &datum, &schvalene, &poznamka, rok)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_doklad(id: i32) -> Result<(), String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .remove_doklad(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_doklad(id: i32) -> Result<Doklad, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_doklad(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_doklady(zam_id: i32, rok: i32) -> Result<Vec<Doklad>, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_doklady(zam_id, rok)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_roky() -> Result<Vec<Rok>, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_roky()
+        .map_err(|e| e.to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let app_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Err(e) = init_db(app_handle) {
+                    eprintln!("Failed to initialize database: {}", e);
+                }
+            });
+
+            if cfg!(debug_assertions) {
+                app.handle().plugin(
+                    tauri_plugin_log::Builder::default()
+                        .level(log::LevelFilter::Info)
+                        .build(),
+                )?;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            init_db,
+            add_zamestnanec,
+            edit_zamestnanec,
+            remove_zamestnanec,
+            get_zamestnanec,
+            get_zamestnanci,
+            add_doklad,
+            update_doklad,
+            remove_doklad,
+            get_doklad,
+            get_doklady,
+            get_roky
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
