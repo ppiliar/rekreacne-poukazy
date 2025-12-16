@@ -30,7 +30,7 @@
         >
           <Column field="Meno" header="Meno" sortable style="width: 180px" />
           <Column field="Priezvisko" header="Priezvisko" sortable style="width: 180px" />
-          <Column header="" style="width: 260px" bodyStyle="text-align:right">
+          <Column header="" style="width: 320px" bodyStyle="text-align:right">
             <template #header>
               <InputText v-model="search" placeholder="Vyhľadať" class="search-input" />
             </template>
@@ -38,6 +38,9 @@
               <div class="row-actions">
                 <Button severity="primary" rounded text @click="doklady(data.ID)">
                   <template #icon><FileTextIcon class="icon" /></template>
+                </Button>
+                <Button severity="info" rounded text @click="sportDoklady(data.ID)">
+                  <template #icon><DumbbellIcon class="icon" /></template>
                 </Button>
                 <Button severity="warn" rounded text @click="edit(data.ID)">
                   <template #icon><PencilIcon class="icon" /></template>
@@ -95,6 +98,7 @@
 <script>
 import { invoke } from '@tauri-apps/api/core'
 import {
+  Dumbbell as DumbbellIcon,
   FileText as FileTextIcon,
   Pencil as PencilIcon,
   Plus as PlusIcon,
@@ -116,6 +120,7 @@ export default {
     PlusIcon,
     PrinterIcon,
     FileTextIcon,
+    DumbbellIcon,
     PencilIcon,
     Trash2Icon,
     ThemeToggle,
@@ -186,6 +191,9 @@ export default {
     },
     doklady(id) {
       this.$emit('switch', 'Doklady', id)
+    },
+    sportDoklady(id) {
+      this.$emit('switch', 'SportDoklady', id)
     },
     async loadReportRows() {
       const zamestnanci = await invoke('get_zamestnanci')

@@ -15,6 +15,9 @@ import ZamestnanciAdd from './components/ZamestnanciAdd.vue'
 import ZamestnanciEdit from './components/ZamestnanciEdit.vue'
 import DokladyAdd from './components/DokladyAdd.vue'
 import DokladyEdit from './components/DokladyEdit.vue'
+import SportDoklady from './components/SportDoklady.vue'
+import SportDokladyAdd from './components/SportDokladyAdd.vue'
+import SportDokladyEdit from './components/SportDokladyEdit.vue'
 import { invoke } from '@tauri-apps/api/core'
 
 export default {
@@ -26,7 +29,10 @@ export default {
     ZamestnanciAdd,
     ZamestnanciEdit,
     DokladyAdd,
-    DokladyEdit
+    DokladyEdit,
+    SportDoklady,
+    SportDokladyAdd,
+    SportDokladyEdit
   },
   provide() {
     return {

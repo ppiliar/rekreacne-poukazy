@@ -1,6 +1,7 @@
 mod db;
 
 use db::{Database, Doklad, Rok, Zamestnanec};
+use db::SportDoklad;
 use std::sync::OnceLock;
 use tauri::Manager;
 
@@ -159,8 +160,124 @@ pub fn run() {
             remove_doklad,
             get_doklad,
             get_doklady,
-            get_roky
+            get_roky,
+            get_sport_doklady,
+            get_sport_doklad,
+            add_sport_doklad,
+            update_sport_doklad,
+            remove_sport_doklad,
+            get_sport_roky,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[tauri::command]
+fn get_sport_doklady(zam_id: i32, rok: i32) -> Result<Vec<SportDoklad>, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_sport_doklady(zam_id, rok)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_sport_doklad(id: i32) -> Result<SportDoklad, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_sport_doklad(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_sport_doklad(
+    suma: f64,
+    datum: String,
+    schvalene: String,
+    poznamka: String,
+    rok: i32,
+    zam_id: i32,
+    dieta_meno: String,
+    dieta_priezvisko: String,
+    dieta_datum_narodenia: String,
+    organizacia_nazov: String,
+    obdobie_od: String,
+    obdobie_do: String,
+    clenstvo_6m: i32,
+    trvaly_pobyt_sr: i32,
+) -> Result<(), String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .add_sport_doklad(
+            suma,
+            &datum,
+            &schvalene,
+            &poznamka,
+            rok,
+            zam_id,
+            &dieta_meno,
+            &dieta_priezvisko,
+            &dieta_datum_narodenia,
+            &organizacia_nazov,
+            &obdobie_od,
+            &obdobie_do,
+            clenstvo_6m,
+            trvaly_pobyt_sr,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_sport_doklad(
+    id: i32,
+    suma: f64,
+    datum: String,
+    schvalene: String,
+    poznamka: String,
+    rok: i32,
+    zam_id: i32,
+    dieta_meno: String,
+    dieta_priezvisko: String,
+    dieta_datum_narodenia: String,
+    organizacia_nazov: String,
+    obdobie_od: String,
+    obdobie_do: String,
+    clenstvo_6m: i32,
+    trvaly_pobyt_sr: i32,
+) -> Result<(), String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .update_sport_doklad(
+            id,
+            suma,
+            &datum,
+            &schvalene,
+            &poznamka,
+            rok,
+            zam_id,
+            &dieta_meno,
+            &dieta_priezvisko,
+            &dieta_datum_narodenia,
+            &organizacia_nazov,
+            &obdobie_od,
+            &obdobie_do,
+            clenstvo_6m,
+            trvaly_pobyt_sr,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_sport_doklad(id: i32) -> Result<(), String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .remove_sport_doklad(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_sport_roky() -> Result<Vec<Rok>, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_sport_roky()
+        .map_err(|e| e.to_string())
 }

@@ -33,6 +33,42 @@ pub struct Doklad {
     pub zam_id: i32,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SportDoklad {
+    #[serde(rename = "ID")]
+    pub id: i32,
+    #[serde(rename = "Suma")]
+    pub suma: f64,
+    #[serde(rename = "Preplatene")]
+    pub preplatene: f64,
+    #[serde(rename = "Datum")]
+    pub datum: String,
+    #[serde(rename = "Schvalene")]
+    pub schvalene: String,
+    #[serde(rename = "Poznamka")]
+    pub poznamka: String,
+    #[serde(rename = "Rok")]
+    pub rok: i32,
+    #[serde(rename = "ZAM_ID")]
+    pub zam_id: i32,
+    #[serde(rename = "DietaMeno")]
+    pub dieta_meno: String,
+    #[serde(rename = "DietaPriezvisko")]
+    pub dieta_priezvisko: String,
+    #[serde(rename = "DietaDatumNarodenia")]
+    pub dieta_datum_narodenia: String,
+    #[serde(rename = "OrganizaciaNazov")]
+    pub organizacia_nazov: String,
+    #[serde(rename = "ObdobieOd")]
+    pub obdobie_od: String,
+    #[serde(rename = "ObdobieDo")]
+    pub obdobie_do: String,
+    #[serde(rename = "Clenstvo6M")]
+    pub clenstvo_6m: i32,
+    #[serde(rename = "TrvalyPobytSR")]
+    pub trvaly_pobyt_sr: i32,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Rok {
     #[serde(rename = "Rok")]
@@ -56,52 +92,111 @@ impl Database {
     fn init_tables(&self) -> SqliteResult<()> {
         let conn = self.conn.lock().unwrap();
 
-        // Check if tables exist
-        let mut stmt = conn.prepare(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('Zamestnanci', 'Doklady')",
+        // Create base tables if missing (safe to call repeatedly)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS Zamestnanci (
+                Meno TEXT NOT NULL,
+                Priezvisko TEXT NOT NULL,
+                ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE
+            )",
+            [],
         )?;
 
-        let table_exists = stmt.exists([])?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS Doklady (
+                Suma NUMERIC NOT NULL,
+                Preplatene NUMERIC,
+                Datum TEXT DEFAULT '-',
+                Schvalene TEXT,
+                Poznamka TEXT,
+                Rok INTEGER NOT NULL,
+                ZAM_ID INTEGER NOT NULL,
+                ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
+                FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE CASCADE
+            )",
+            [],
+        )?;
 
-        if !table_exists {
-            // Create Zamestnanci table
-            conn.execute(
-                "CREATE TABLE Zamestnanci (
-                    Meno TEXT NOT NULL,
-                    Priezvisko TEXT NOT NULL,
-                    ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE
-                )",
-                [],
-            )?;
+        // Migration: ensure Doklady has Datum column (older DBs)
+        let doklady_columns: Vec<String> = conn
+            .prepare("PRAGMA table_info(Doklady)")?
+            .query_map([], |row| row.get(1))?
+            .collect::<Result<Vec<_>, _>>()?;
 
-            // Create Doklady table
-            conn.execute(
-                "CREATE TABLE Doklady (
-                    Suma NUMERIC NOT NULL,
-                    Preplatene NUMERIC,
-                    Datum TEXT DEFAULT '-',
-                    Schvalene TEXT,
-                    Poznamka TEXT,
-                    Rok INTEGER NOT NULL,
-                    ZAM_ID INTEGER NOT NULL,
-                    ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
-                    FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE CASCADE
-                )",
-                [],
-            )?;
-        } else {
-            // Check if Datum column exists in Doklady
-            let columns: Vec<String> = conn
-                .prepare("PRAGMA table_info(Doklady)")?
-                .query_map([], |row| row.get(1))?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            if !columns.iter().any(|c| c == "Datum") {
-                conn.execute("ALTER TABLE Doklady ADD COLUMN Datum TEXT DEFAULT '-'", [])?;
-            }
+        if !doklady_columns.iter().any(|c| c == "Datum") {
+            conn.execute("ALTER TABLE Doklady ADD COLUMN Datum TEXT DEFAULT '-'", [])?;
         }
 
+        // Sport doklady table
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS SportDoklady (
+                Suma NUMERIC NOT NULL,
+                Preplatene NUMERIC NOT NULL,
+                Datum TEXT NOT NULL DEFAULT '-',
+                Schvalene TEXT NOT NULL DEFAULT 'Čakajúce',
+                Poznamka TEXT NOT NULL DEFAULT '',
+                Rok INTEGER NOT NULL,
+                ZAM_ID INTEGER NOT NULL,
+                DietaMeno TEXT NOT NULL DEFAULT '',
+                DietaPriezvisko TEXT NOT NULL DEFAULT '',
+                DietaDatumNarodenia TEXT NOT NULL DEFAULT '',
+                OrganizaciaNazov TEXT NOT NULL DEFAULT '',
+                ObdobieOd TEXT NOT NULL DEFAULT '',
+                ObdobieDo TEXT NOT NULL DEFAULT '',
+                Clenstvo6M INTEGER NOT NULL DEFAULT 0,
+                TrvalyPobytSR INTEGER NOT NULL DEFAULT 1,
+                ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
+                FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE CASCADE
+            )",
+            [],
+        )?;
+
         Ok(())
+    }
+
+    fn round2(value: f64) -> f64 {
+        (value * 100.0).round() / 100.0
+    }
+
+    fn sport_cap_max() -> f64 {
+        275.0
+    }
+
+    fn sport_rate() -> f64 {
+        0.55
+    }
+
+    fn sum_sport_preplatene_schvalene_excluding(&self, zam_id: i32, rok: i32, exclude_id: Option<i32>) -> SqliteResult<f64> {
+        let conn = self.conn.lock().unwrap();
+
+        let sql = if exclude_id.is_some() {
+            "SELECT COALESCE(SUM(Preplatene), 0) FROM SportDoklady WHERE ZAM_ID=? AND Rok=? AND Schvalene='Schválené' AND ID<>?"
+        } else {
+            "SELECT COALESCE(SUM(Preplatene), 0) FROM SportDoklady WHERE ZAM_ID=? AND Rok=? AND Schvalene='Schválené'"
+        };
+
+        let sum: f64 = if let Some(id) = exclude_id {
+            conn.query_row(sql, rusqlite::params![zam_id, rok, id], |row| row.get(0))?
+        } else {
+            conn.query_row(sql, rusqlite::params![zam_id, rok], |row| row.get(0))?
+        };
+
+        Ok(sum)
+    }
+
+    fn compute_sport_preplatene(&self, zam_id: i32, rok: i32, suma: f64, schvalene: &str, exclude_id: Option<i32>) -> SqliteResult<f64> {
+        if schvalene == "Zamietnuté" {
+            return Ok(0.0);
+        }
+
+        let requested = Self::round2(suma.max(0.0) * Self::sport_rate());
+        if requested <= 0.0 {
+            return Ok(0.0);
+        }
+
+        let used = self.sum_sport_preplatene_schvalene_excluding(zam_id, rok, exclude_id)?;
+        let remaining = Self::round2((Self::sport_cap_max() - used).max(0.0));
+        Ok(Self::round2(requested.min(remaining)))
     }
 
     pub fn add_zamestnanec(&self, meno: &str, priezvisko: &str) -> SqliteResult<()> {
@@ -264,6 +359,169 @@ impl Database {
             })
         })?;
 
+        let result = roky.collect::<Result<Vec<_>, _>>()?;
+        Ok(result)
+    }
+
+    pub fn add_sport_doklad(
+        &self,
+        suma: f64,
+        datum: &str,
+        schvalene: &str,
+        poznamka: &str,
+        rok: i32,
+        zam_id: i32,
+        dieta_meno: &str,
+        dieta_priezvisko: &str,
+        dieta_datum_narodenia: &str,
+        organizacia_nazov: &str,
+        obdobie_od: &str,
+        obdobie_do: &str,
+        clenstvo_6m: i32,
+        trvaly_pobyt_sr: i32,
+    ) -> SqliteResult<()> {
+        let preplatene = self.compute_sport_preplatene(zam_id, rok, suma, schvalene, None)?;
+
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO SportDoklady (Suma, Preplatene, Datum, Schvalene, Poznamka, Rok, ZAM_ID, DietaMeno, DietaPriezvisko, DietaDatumNarodenia, OrganizaciaNazov, ObdobieOd, ObdobieDo, Clenstvo6M, TrvalyPobytSR)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rusqlite::params![
+                suma,
+                preplatene,
+                datum,
+                schvalene,
+                poznamka,
+                rok,
+                zam_id,
+                dieta_meno,
+                dieta_priezvisko,
+                dieta_datum_narodenia,
+                organizacia_nazov,
+                obdobie_od,
+                obdobie_do,
+                clenstvo_6m,
+                trvaly_pobyt_sr
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_sport_doklad(
+        &self,
+        id: i32,
+        suma: f64,
+        datum: &str,
+        schvalene: &str,
+        poznamka: &str,
+        rok: i32,
+        zam_id: i32,
+        dieta_meno: &str,
+        dieta_priezvisko: &str,
+        dieta_datum_narodenia: &str,
+        organizacia_nazov: &str,
+        obdobie_od: &str,
+        obdobie_do: &str,
+        clenstvo_6m: i32,
+        trvaly_pobyt_sr: i32,
+    ) -> SqliteResult<()> {
+        let preplatene = self.compute_sport_preplatene(zam_id, rok, suma, schvalene, Some(id))?;
+
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE SportDoklady SET Suma=?, Preplatene=?, Datum=?, Schvalene=?, Poznamka=?, Rok=?, ZAM_ID=?, DietaMeno=?, DietaPriezvisko=?, DietaDatumNarodenia=?, OrganizaciaNazov=?, ObdobieOd=?, ObdobieDo=?, Clenstvo6M=?, TrvalyPobytSR=? WHERE ID=?",
+            rusqlite::params![
+                suma,
+                preplatene,
+                datum,
+                schvalene,
+                poznamka,
+                rok,
+                zam_id,
+                dieta_meno,
+                dieta_priezvisko,
+                dieta_datum_narodenia,
+                organizacia_nazov,
+                obdobie_od,
+                obdobie_do,
+                clenstvo_6m,
+                trvaly_pobyt_sr,
+                id
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_sport_doklad(&self, id: i32) -> SqliteResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM SportDoklady WHERE ID=?", rusqlite::params![id])?;
+        Ok(())
+    }
+
+    pub fn get_sport_doklad(&self, id: i32) -> SqliteResult<SportDoklad> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT ID, Suma, Preplatene, Datum, Schvalene, Poznamka, Rok, ZAM_ID, DietaMeno, DietaPriezvisko, DietaDatumNarodenia, OrganizaciaNazov, ObdobieOd, ObdobieDo, Clenstvo6M, TrvalyPobytSR FROM SportDoklady WHERE ID=?",
+            [id],
+            |row| {
+                Ok(SportDoklad {
+                    id: row.get(0)?,
+                    suma: row.get(1)?,
+                    preplatene: row.get(2)?,
+                    datum: row.get(3)?,
+                    schvalene: row.get(4)?,
+                    poznamka: row.get(5)?,
+                    rok: row.get(6)?,
+                    zam_id: row.get(7)?,
+                    dieta_meno: row.get(8)?,
+                    dieta_priezvisko: row.get(9)?,
+                    dieta_datum_narodenia: row.get(10)?,
+                    organizacia_nazov: row.get(11)?,
+                    obdobie_od: row.get(12)?,
+                    obdobie_do: row.get(13)?,
+                    clenstvo_6m: row.get(14)?,
+                    trvaly_pobyt_sr: row.get(15)?,
+                })
+            },
+        )
+    }
+
+    pub fn get_sport_doklady(&self, zam_id: i32, rok: i32) -> SqliteResult<Vec<SportDoklad>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT ID, Suma, Preplatene, Datum, Schvalene, Poznamka, Rok, ZAM_ID, DietaMeno, DietaPriezvisko, DietaDatumNarodenia, OrganizaciaNazov, ObdobieOd, ObdobieDo, Clenstvo6M, TrvalyPobytSR FROM SportDoklady WHERE ZAM_ID=? AND Rok=?",
+        )?;
+
+        let doklady = stmt.query_map([zam_id, rok], |row| {
+            Ok(SportDoklad {
+                id: row.get(0)?,
+                suma: row.get(1)?,
+                preplatene: row.get(2)?,
+                datum: row.get(3)?,
+                schvalene: row.get(4)?,
+                poznamka: row.get(5)?,
+                rok: row.get(6)?,
+                zam_id: row.get(7)?,
+                dieta_meno: row.get(8)?,
+                dieta_priezvisko: row.get(9)?,
+                dieta_datum_narodenia: row.get(10)?,
+                organizacia_nazov: row.get(11)?,
+                obdobie_od: row.get(12)?,
+                obdobie_do: row.get(13)?,
+                clenstvo_6m: row.get(14)?,
+                trvaly_pobyt_sr: row.get(15)?,
+            })
+        })?;
+
+        let result = doklady.collect::<Result<Vec<_>, _>>()?;
+        Ok(result)
+    }
+
+    pub fn get_sport_roky(&self) -> SqliteResult<Vec<Rok>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT DISTINCT Rok FROM SportDoklady ORDER BY Rok DESC")?;
+
+        let roky = stmt.query_map([], |row| Ok(Rok { rok: row.get(0)? }))?;
         let result = roky.collect::<Result<Vec<_>, _>>()?;
         Ok(result)
     }
