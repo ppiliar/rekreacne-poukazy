@@ -2,7 +2,7 @@
   <div class="page">
     <header class="page-header">
       <div class="controls">
-        <Button class="control-button" :label="'Pridať'" @click="add">
+        <Button class="control-button" :label="'Pridať zamestnanca'" @click="add">
           <template #icon>
             <PlusIcon class="icon" />
           </template>

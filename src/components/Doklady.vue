@@ -5,7 +5,7 @@
         <Button severity="primary" :label="'Späť'" @click="back">
           <template #icon><ArrowLeftIcon class="icon" /></template>
         </Button>
-        <Button :label="'Pridať'" @click="add">
+        <Button :label="'Pridať doklad'" @click="add">
           <template #icon><PlusIcon class="icon" /></template>
         </Button>
       </div>
