@@ -1,8 +1,8 @@
 [package]
-name = "app"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+name = "rekreacne-poukazy"
+version = "1.0.0"
+description = "Rekreačné poukazy"
+authors = ["Peter Piliar"]
 license = ""
 repository = ""
 edition = "2021"
@@ -26,3 +26,7 @@ tauri-plugin-log = "2"
 tauri-plugin-dialog = "2"
 rusqlite = { version = "0.31", features = ["bundled"] }
 dirs = "5.0"
+
+[features]
+# Portable build: database is stored next to the executable.
+portable = []

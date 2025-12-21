@@ -5,6 +5,33 @@
 
 Electron aplikácia na evidenciu preplatených rekreačných poukazov 
 
+## Tauri (aktuálna verzia)
+
+### Build (Windows release)
+
+```bash
+bun install
+bun run tauri:build
+```
+
+Výstupy:
+
+- `src-tauri/target/release/bundle/nsis/*-setup.exe` (installer)
+- `src-tauri/target/release/rekreacne-poukazy.exe` (samotná aplikácia)
+
+### Portable režim databázy
+
+Sú dostupné 2 buildy:
+
+- **Inštalátor / štandardný build** (DB v per-user app data):
+	- `bun run tauri:build`
+- **Portable build** (DB vedľa `.exe`):
+	- `bun run tauri:build:portable` (bez inštalátorov)
+
+Portable build vždy používa databázu `rekredb.db` vedľa spustiteľného súboru (v priečinku, kde je `.exe`).
+
+Portable build zámerne preskakuje generovanie `msi/nsis` bundle (výstup je iba `src-tauri/target/release/rekreacne-poukazy.exe`).
+
 ## Screenshots
 
 ![Zamestnanci](docs/rekre.png)

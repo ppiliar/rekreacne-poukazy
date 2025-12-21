@@ -3,21 +3,59 @@ mod db;
 use db::{Database, Doklad, Rok, Zamestnanec};
 use db::SportDoklad;
 use std::sync::OnceLock;
+
+#[cfg(not(feature = "portable"))]
 use tauri::Manager;
 
 static DB: OnceLock<Database> = OnceLock::new();
 
+fn resolve_db_path(app_handle: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    #[cfg(feature = "portable")]
+    {
+        let _ = app_handle;
+        // Prefer std::env::current_exe() for portability.
+        // Tauri's executable_dir() can report "unknown path" in some environments.
+        let exe_path = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe_dir = exe_path
+            .parent()
+            .ok_or("Failed to resolve executable directory")?
+            .to_path_buf();
+        return Ok(exe_dir.join("rekredb.db"));
+    }
+
+    #[cfg(not(feature = "portable"))]
+    {
+        let data_dir = app_handle
+            .path()
+            .app_data_dir()
+            .map_err(|e| e.to_string())?;
+        return Ok(data_dir.join("rekredb.db"));
+    }
+}
+
 #[tauri::command]
 fn init_db(app_handle: tauri::AppHandle) -> Result<(), String> {
-    let data_dir = app_handle
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?;
+    let db_path = resolve_db_path(&app_handle)?;
 
-    std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+    if let Some(parent) = db_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
 
-    let db_path = data_dir.join("rekredb.db");
-    let db = Database::new(db_path).map_err(|e| e.to_string())?;
+    let db = Database::new(db_path.clone()).map_err(|e| {
+        #[cfg(feature = "portable")]
+        {
+            return format!(
+                "Portable build cannot create/open database at {}. Move the app to a writable folder (e.g. Desktop). Original error: {}",
+                db_path.display(),
+                e
+            );
+        }
+
+        #[cfg(not(feature = "portable"))]
+        {
+            return e.to_string();
+        }
+    })?;
     DB.get_or_init(|| db);
 
     Ok(())
