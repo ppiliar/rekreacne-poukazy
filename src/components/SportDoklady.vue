@@ -262,6 +262,7 @@ export default {
         message: 'Naozaj odstrániť tento doklad? ',
         acceptLabel: 'Áno',
         rejectLabel: 'Nie',
+        rejectClass: 'p-button-secondary',
         accept: async () => {
           try {
             await invoke('remove_sport_doklad', { id: dokladId })
