@@ -196,25 +196,21 @@ export default {
       this.$emit('switch', 'SportDoklady', id)
     },
     async loadReportRows() {
-      const zamestnanci = await invoke('get_zamestnanci')
+      const report = await invoke('get_zamestnanci_report', { rok: this.reportYear })
 
-      const rows = await Promise.all(
-        zamestnanci.map(async z => {
-          const doklady = await invoke('get_doklady', { zamId: z.ID, rok: this.reportYear })
+      const rows = report.map(r => {
+        const totalSumaNumber = parseDecimal(r.TotalSuma)
+        const totalPreplateneNumber = parseDecimal(r.TotalPreplatene)
+        const remainingNumber = Math.max(0, MAX_PREPLATENIE - totalPreplateneNumber)
 
-          const totalSumaNumber = doklady.reduce((sum, doc) => sum + parseDecimal(doc.Suma), 0)
-          const totalPreplateneNumber = doklady.reduce((sum, doc) => sum + parseDecimal(doc.Preplatene), 0)
-          const remainingNumber = Math.max(0, MAX_PREPLATENIE - totalPreplateneNumber)
-
-          return {
-            id: z.ID,
-            name: `${z.Meno} ${z.Priezvisko}`,
-            totalSuma: formatDecimal(totalSumaNumber),
-            totalPreplatene: formatDecimal(totalPreplateneNumber),
-            remaining: formatDecimal(remainingNumber)
-          }
-        })
-      )
+        return {
+          id: r.ID,
+          name: `${r.Meno} ${r.Priezvisko}`,
+          totalSuma: formatDecimal(totalSumaNumber),
+          totalPreplatene: formatDecimal(totalPreplateneNumber),
+          remaining: formatDecimal(remainingNumber)
+        }
+      })
 
       rows.sort((a, b) => a.name.localeCompare(b.name, 'sk-SK'))
       this.reportRows = rows

@@ -75,6 +75,20 @@ pub struct Rok {
     pub rok: i32,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ZamestnanecReportRow {
+    #[serde(rename = "ID")]
+    pub id: i32,
+    #[serde(rename = "Meno")]
+    pub meno: String,
+    #[serde(rename = "Priezvisko")]
+    pub priezvisko: String,
+    #[serde(rename = "TotalSuma")]
+    pub total_suma: f64,
+    #[serde(rename = "TotalPreplatene")]
+    pub total_preplatene: f64,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -127,7 +141,6 @@ impl Database {
             conn.execute("ALTER TABLE Doklady ADD COLUMN Datum TEXT DEFAULT '-'", [])?;
         }
 
-        // Sport doklady table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS SportDoklady (
                 Suma NUMERIC NOT NULL,
@@ -262,6 +275,32 @@ impl Database {
 
         let result = zamestnanci.collect::<Result<Vec<_>, _>>()?;
         Ok(result)
+    }
+
+    pub fn get_zamestnanci_report(&self, rok: i32) -> SqliteResult<Vec<ZamestnanecReportRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT \
+                z.ID, z.Meno, z.Priezvisko, \
+                COALESCE(SUM(COALESCE(d.Suma, 0)), 0) AS TotalSuma, \
+                COALESCE(SUM(COALESCE(d.Preplatene, 0)), 0) AS TotalPreplatene \
+            FROM Zamestnanci z \
+            LEFT JOIN Doklady d ON d.ZAM_ID = z.ID AND d.Rok = ? \
+            GROUP BY z.ID, z.Meno, z.Priezvisko \
+            ORDER BY z.Priezvisko COLLATE NOCASE, z.Meno COLLATE NOCASE",
+        )?;
+
+        let rows = stmt.query_map([rok], |row| {
+            Ok(ZamestnanecReportRow {
+                id: row.get(0)?,
+                meno: row.get(1)?,
+                priezvisko: row.get(2)?,
+                total_suma: row.get(3)?,
+                total_preplatene: row.get(4)?,
+            })
+        })?;
+
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn add_doklad(

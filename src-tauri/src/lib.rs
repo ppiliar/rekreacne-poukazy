@@ -1,6 +1,6 @@
 mod db;
 
-use db::{Database, Doklad, Rok, Zamestnanec};
+use db::{Database, Doklad, Rok, Zamestnanec, ZamestnanecReportRow};
 use db::SportDoklad;
 use std::sync::OnceLock;
 
@@ -102,6 +102,14 @@ fn get_zamestnanci() -> Result<Vec<Zamestnanec>, String> {
 }
 
 #[tauri::command]
+fn get_zamestnanci_report(rok: i32) -> Result<Vec<ZamestnanecReportRow>, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_zamestnanci_report(rok)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn add_doklad(
     suma: f64,
     preplatene: f64,
@@ -193,6 +201,7 @@ pub fn run() {
             remove_zamestnanec,
             get_zamestnanec,
             get_zamestnanci,
+            get_zamestnanci_report,
             add_doklad,
             update_doklad,
             remove_doklad,
