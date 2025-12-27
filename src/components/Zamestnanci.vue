@@ -307,7 +307,7 @@ export default {
 }
 
 .search-input {
-  width: 200px;
+  width: 100%;
 }
 
 .icon {
