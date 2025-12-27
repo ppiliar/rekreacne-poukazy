@@ -7,8 +7,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:e2e": "vite --mode e2e --port 4173 --strictPort",
     "build": "vite build",
     "preview": "vite preview",
+    "test:unit": "vitest run",
+    "test:unit:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
@@ -28,7 +33,11 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",
     "@vitejs/plugin-vue": "^6.0.0",
+    "@playwright/test": "^1.50.1",
+    "@vue/test-utils": "^2.4.6",
+    "happy-dom": "^17.1.10",
     "vite": "^8.0.0-beta.0",
+    "vitest": "^3.2.4",
     "vue-tsc": "^1.8.0",
     "typescript": "^5.3.0",
     "sass": "^1.70.0"

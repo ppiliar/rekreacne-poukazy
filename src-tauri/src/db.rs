@@ -565,3 +565,6 @@ impl Database {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+mod db_tests;
