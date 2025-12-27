@@ -150,6 +150,7 @@
 <script>
 import { invoke } from '@tauri-apps/api/core'
 import { parseDecimal } from '../utils/numberFormat'
+import { formatDate } from '../utils/dateFormat'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
@@ -231,17 +232,6 @@ export default {
         this.existingPreplateneSchvaleneSum = 0
       }
     },
-    formatDate(dateValue) {
-      if (!dateValue) return ''
-
-      const date = dateValue instanceof Date ? dateValue : new Date(dateValue)
-      if (Number.isNaN(date.getTime())) return ''
-
-      const year = date.getFullYear()
-      const month = String(date.getMonth() + 1).padStart(2, '0')
-      const day = String(date.getDate()).padStart(2, '0')
-      return `${year}-${month}-${day}`
-    },
     async submit() {
       if (!this.form.suma || this.form.suma <= 0) {
         this.$toast.add({ severity: 'warn', summary: 'Upozornenie', detail: 'Zadajte platnú sumu', life: 3000 })
@@ -251,17 +241,17 @@ export default {
       try {
         await invoke('add_sport_doklad', {
           suma: this.form.suma,
-          datum: this.formatDate(this.form.datum) || '-',
+          datum: formatDate(this.form.datum) || '-',
           schvalene: this.form.schvalene,
           poznamka: this.form.poznamka,
           rok: this.form.rok,
           zamId: this.compData,
           dietaMeno: this.form.dietaMeno,
           dietaPriezvisko: this.form.dietaPriezvisko,
-          dietaDatumNarodenia: this.formatDate(this.form.dietaDatumNarodenia) || '',
+          dietaDatumNarodenia: formatDate(this.form.dietaDatumNarodenia) || '',
           organizaciaNazov: this.form.organizaciaNazov,
-          obdobieOd: this.formatDate(this.form.obdobieOd) || '',
-          obdobieDo: this.formatDate(this.form.obdobieDo) || '',
+          obdobieOd: formatDate(this.form.obdobieOd) || '',
+          obdobieDo: formatDate(this.form.obdobieDo) || '',
           clenstvo6m: this.form.clenstvo6m ? 1 : 0,
           trvalyPobytSr: this.form.trvalyPobytSR ? 1 : 0
         })

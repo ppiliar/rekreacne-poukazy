@@ -87,6 +87,7 @@
 <script>
 import { invoke } from '@tauri-apps/api/core'
 import { parseDecimal } from '../utils/numberFormat'
+import { formatDate } from '../utils/dateFormat'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
 import DatePicker from 'primevue/datepicker'
@@ -157,17 +158,6 @@ export default {
         this.existingPreplateneSum = 0
       }
     },
-    formatDate(dateValue) {
-      if (!dateValue) return null
-
-      const date = dateValue instanceof Date ? dateValue : new Date(dateValue)
-      if (Number.isNaN(date.getTime())) return null
-
-      const year = date.getFullYear()
-      const month = String(date.getMonth() + 1).padStart(2, '0')
-      const day = String(date.getDate()).padStart(2, '0')
-      return `${year}-${month}-${day}`
-    },
     async submit() {
       if (!this.form.suma || this.form.suma <= 0) {
         this.$toast.add({ severity: 'warn', summary: 'Upozornenie', detail: 'Zadajte platnú sumu', life: 3000 })
@@ -178,7 +168,7 @@ export default {
         await invoke('add_doklad', {
           suma: this.form.suma,
           preplatene: this.form.preplatene,
-          datum: this.formatDate(this.form.datum) || '-',
+          datum: formatDate(this.form.datum) || '-',
           schvalene: this.form.schvalene,
           poznamka: this.form.poznamka,
           rok: this.form.rok,

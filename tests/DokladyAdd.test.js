@@ -100,4 +100,36 @@ describe('DokladyAdd.vue', () => {
 
     expect(wrapper.emitted('switch')?.[0]).toEqual(['Doklady', 10])
   })
+
+  test('submit formats null date to dash for database', async () => {
+    invoke.mockImplementation(async cmd => {
+      if (cmd === 'get_doklady') return []
+      if (cmd === 'add_doklad') return null
+      throw new Error(`unexpected invoke ${cmd}`)
+    })
+
+    const wrapper = shallowMount(DokladyAdd, {
+      props: { compData: 11 },
+      global: {
+        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Dropdown: true, InputNumber: true, Textarea: true },
+        mocks: { $toast: toast }
+      }
+    })
+
+    await flushPromises()
+
+    wrapper.vm.form.suma = 150
+    wrapper.vm.form.datum = null
+    wrapper.vm.form.schvalene = 'Čakajúce'
+    wrapper.vm.form.rok = 2025
+
+    await wrapper.vm.submit()
+
+    expect(invoke).toHaveBeenCalledWith(
+      'add_doklad',
+      expect.objectContaining({
+        datum: '-'
+      })
+    )
+  })
 })

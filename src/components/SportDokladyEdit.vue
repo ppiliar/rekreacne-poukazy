@@ -150,6 +150,7 @@
 <script>
 import { invoke } from '@tauri-apps/api/core'
 import { parseDecimal } from '../utils/numberFormat'
+import { parseDate, formatDate } from '../utils/dateFormat'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
@@ -222,11 +223,6 @@ export default {
     round2(value) {
       return Number(Math.round(Number(value) + 'e' + 2) + 'e-' + 2)
     },
-    parseDateString(dateStr) {
-      if (!dateStr || dateStr === '-') return null
-      const d = new Date(dateStr)
-      return Number.isNaN(d.getTime()) ? null : d
-    },
     async loadExistingDoklady() {
       if (!this.form.zamId || !this.form.rok) {
         this.existingPreplateneSchvaleneSum = 0
@@ -242,17 +238,6 @@ export default {
         this.existingPreplateneSchvaleneSum = 0
       }
     },
-    formatDate(dateValue) {
-      if (!dateValue) return ''
-
-      const date = dateValue instanceof Date ? dateValue : new Date(dateValue)
-      if (Number.isNaN(date.getTime())) return ''
-
-      const year = date.getFullYear()
-      const month = String(date.getMonth() + 1).padStart(2, '0')
-      const day = String(date.getDate()).padStart(2, '0')
-      return `${year}-${month}-${day}`
-    },
     async load() {
       try {
         const payload = this.compData || {}
@@ -266,14 +251,14 @@ export default {
 
         this.form.dietaMeno = doc.DietaMeno || ''
         this.form.dietaPriezvisko = doc.DietaPriezvisko || ''
-        this.form.dietaDatumNarodenia = this.parseDateString(doc.DietaDatumNarodenia)
+        this.form.dietaDatumNarodenia = parseDate(doc.DietaDatumNarodenia)
         this.form.organizaciaNazov = doc.OrganizaciaNazov || ''
-        this.form.obdobieOd = this.parseDateString(doc.ObdobieOd)
-        this.form.obdobieDo = this.parseDateString(doc.ObdobieDo)
+        this.form.obdobieOd = parseDate(doc.ObdobieOd)
+        this.form.obdobieDo = parseDate(doc.ObdobieDo)
         this.form.clenstvo6m = Number(doc.Clenstvo6M) === 1
         this.form.trvalyPobytSR = Number(doc.TrvalyPobytSR) === 1
         this.form.suma = doc.Suma
-        this.form.datum = this.parseDateString(doc.Datum)
+        this.form.datum = parseDate(doc.Datum)
         this.form.schvalene = doc.Schvalene || 'Čakajúce'
         this.form.poznamka = doc.Poznamka || ''
         this.form.rok = doc.Rok
@@ -293,17 +278,17 @@ export default {
         await invoke('update_sport_doklad', {
           id: this.form.id,
           suma: this.form.suma,
-          datum: this.formatDate(this.form.datum) || '-',
+          datum: formatDate(this.form.datum) || '-',
           schvalene: this.form.schvalene,
           poznamka: this.form.poznamka,
           rok: this.form.rok,
           zamId: this.form.zamId,
           dietaMeno: this.form.dietaMeno,
           dietaPriezvisko: this.form.dietaPriezvisko,
-          dietaDatumNarodenia: this.formatDate(this.form.dietaDatumNarodenia) || '',
+          dietaDatumNarodenia: formatDate(this.form.dietaDatumNarodenia) || '',
           organizaciaNazov: this.form.organizaciaNazov,
-          obdobieOd: this.formatDate(this.form.obdobieOd) || '',
-          obdobieDo: this.formatDate(this.form.obdobieDo) || '',
+          obdobieOd: formatDate(this.form.obdobieOd) || '',
+          obdobieDo: formatDate(this.form.obdobieDo) || '',
           clenstvo6m: this.form.clenstvo6m ? 1 : 0,
           trvalyPobytSr: this.form.trvalyPobytSR ? 1 : 0
         })

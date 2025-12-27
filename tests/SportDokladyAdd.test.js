@@ -117,4 +117,50 @@ describe('SportDokladyAdd.vue', () => {
 
     expect(wrapper.emitted('switch')?.[0]).toEqual(['SportDoklady', 10])
   })
+
+  test('submit formats null dates properly', async () => {
+    invoke.mockImplementation(async cmd => {
+      if (cmd === 'get_sport_doklady') return []
+      if (cmd === 'add_sport_doklad') return null
+      throw new Error(`unexpected invoke ${cmd}`)
+    })
+
+    const wrapper = shallowMount(SportDokladyAdd, {
+      props: { compData: 11 },
+      global: {
+        stubs: {
+          ThemeToggle: true,
+          Button: true,
+          Checkbox: true,
+          DatePicker: true,
+          Dropdown: true,
+          InputNumber: true,
+          InputText: true,
+          Textarea: true
+        },
+        mocks: { $toast: toast }
+      }
+    })
+
+    await flushPromises()
+
+    wrapper.vm.form.suma = 150
+    wrapper.vm.form.datum = null
+    wrapper.vm.form.dietaDatumNarodenia = null
+    wrapper.vm.form.obdobieOd = null
+    wrapper.vm.form.obdobieDo = null
+    wrapper.vm.form.rok = 2025
+
+    await wrapper.vm.submit()
+
+    expect(invoke).toHaveBeenCalledWith(
+      'add_sport_doklad',
+      expect.objectContaining({
+        datum: '-',
+        dietaDatumNarodenia: '',
+        obdobieOd: '',
+        obdobieDo: ''
+      })
+    )
+  })
 })

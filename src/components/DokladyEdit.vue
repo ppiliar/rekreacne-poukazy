@@ -42,7 +42,15 @@
 
           <div class="form-row">
             <label class="form-label" for="datum">Dátum</label>
-            <input id="datum" v-model="form.datum" type="date" class="p-inputtext p-component form-field" />
+            <DatePicker
+              id="datum"
+              v-model="form.datum"
+              class="form-field"
+              dateFormat="yy-mm-dd"
+              showIcon
+              :manualInput="false"
+              appendTo="body"
+            />
           </div>
 
           <div class="form-row">
@@ -77,8 +85,10 @@
 
 <script>
 import { invoke } from '@tauri-apps/api/core'
+import { parseDate, formatDate } from '../utils/dateFormat'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
+import DatePicker from 'primevue/datepicker'
 import Dropdown from 'primevue/dropdown'
 import InputNumber from 'primevue/inputnumber'
 import Textarea from 'primevue/textarea'
@@ -86,14 +96,14 @@ import Textarea from 'primevue/textarea'
 export default {
   name: 'DokladyEdit',
   props: ['compData'],
-  components: { ThemeToggle, Button, Dropdown, InputNumber, Textarea },
+  components: { ThemeToggle, Button, DatePicker, Dropdown, InputNumber, Textarea },
   data() {
     return {
       schvaleneOptions: ['Schválené', 'Čakajúce', 'Zamietnuté'],
       form: {
         suma: 0,
         preplatene: 0,
-        datum: '',
+        datum: null,
         schvalene: '',
         poznamka: '',
         rok: 0
@@ -109,7 +119,7 @@ export default {
         const doklad = await invoke('get_doklad', { id: this.compData.dokladId })
         this.form.suma = doklad.Suma
         this.form.preplatene = doklad.Preplatene
-        this.form.datum = doklad.Datum === '-' ? '' : doklad.Datum
+        this.form.datum = parseDate(doklad.Datum)
         this.form.schvalene = doklad.Schvalene
         this.form.poznamka = doklad.Poznamka
         this.form.rok = doklad.Rok
@@ -128,7 +138,7 @@ export default {
           id: this.compData.dokladId,
           suma: this.form.suma,
           preplatene: this.form.preplatene,
-          datum: this.form.datum || '-',
+          datum: formatDate(this.form.datum) || '-',
           schvalene: this.form.schvalene,
           poznamka: this.form.poznamka,
           rok: this.form.rok
