@@ -23,8 +23,8 @@
           </div>
 
           <div class="form-actions">
-            <Button type="submit" severity="primary">Uložiť</Button>
             <Button type="button" severity="secondary" @click="back">Zrušiť</Button>
+            <Button type="submit" severity="primary">Uložiť</Button>
           </div>
         </form>
       </div>
