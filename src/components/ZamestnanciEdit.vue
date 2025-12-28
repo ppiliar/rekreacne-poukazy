@@ -11,6 +11,7 @@
 
     <main class="page-main">
       <div class="form-container">
+        <h2 class="form-title">Upraviť zamestnanca</h2>
         <form @submit.prevent="submit" class="form">
           <div class="form-row">
             <label class="form-label" for="meno">Meno</label>
@@ -103,6 +104,13 @@ export default {
   background: var(--app-card-bg);
   border-radius: 4px;
   border: 1px solid var(--app-border-color);
+}
+
+.form-title {
+  margin: 0 0 24px 0;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--app-card-color);
 }
 
 .page-header {
