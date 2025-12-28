@@ -9,9 +9,9 @@
         </Button>
       </div>
       <div class="controls-right">
-        <Button class="control-button" :label="'Tlačiť'" @click="printAllPdf">
+        <Button class="control-button" :label="'Reporty'" @click="reports">
           <template #icon>
-            <PrinterIcon class="icon" />
+            <ChartBarIcon class="icon" />
           </template>
         </Button>
         <ThemeToggle />
@@ -103,7 +103,8 @@ import {
   Pencil as PencilIcon,
   Plus as PlusIcon,
   Printer as PrinterIcon,
-  Trash2 as Trash2Icon
+  Trash2 as Trash2Icon,
+  ChartBar as ChartBarIcon
 } from 'lucide-vue-next'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
@@ -123,6 +124,7 @@ export default {
     DumbbellIcon,
     PencilIcon,
     Trash2Icon,
+    ChartBarIcon,
     ThemeToggle,
     Button,
     DataTable,
@@ -165,6 +167,9 @@ export default {
     },
     add() {
       this.$emit('switch', 'ZamestnanciAdd')
+    },
+    reports() {
+      this.$emit('switch', 'Reports')
     },
     edit(id) {
       this.$emit('switch', 'ZamestnanciEdit', id)
@@ -226,23 +231,6 @@ export default {
         remaining: formatDecimal(remainingNumber)
       }
     },
-    async printAllPdf() {
-      try {
-        this.reportCreatedAt = new Intl.DateTimeFormat('sk-SK', {
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-          hour: '2-digit',
-          minute: '2-digit'
-        }).format(new Date())
-
-        await this.loadReportRows()
-        await this.$nextTick()
-        window.print()
-      } catch (error) {
-        this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri reporte: ' + error, life: 4000 })
-      }
-    }
   }
 }
 </script>

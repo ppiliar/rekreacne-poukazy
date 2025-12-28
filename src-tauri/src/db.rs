@@ -89,6 +89,20 @@ pub struct ZamestnanecReportRow {
     pub total_preplatene: f64,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ReportRow {
+    #[serde(rename = "ID")]
+    pub id: i32,
+    #[serde(rename = "Meno")]
+    pub meno: String,
+    #[serde(rename = "Priezvisko")]
+    pub priezvisko: String,
+    #[serde(rename = "TotalPreplatene")]
+    pub total_preplatene: f64,
+    #[serde(rename = "DokladyCount")]
+    pub doklady_count: i32,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -563,6 +577,128 @@ impl Database {
         let roky = stmt.query_map([], |row| Ok(Rok { rok: row.get(0)? }))?;
         let result = roky.collect::<Result<Vec<_>, _>>()?;
         Ok(result)
+    }
+
+    /// Yearly report for Doklady - returns employees with preplatene > 0 for the given year
+    pub fn get_yearly_doklady_report(&self, rok: i32) -> SqliteResult<Vec<ReportRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT \
+                z.ID, z.Meno, z.Priezvisko, \
+                COALESCE(SUM(d.Preplatene), 0) AS TotalPreplatene, \
+                COUNT(d.ID) AS DokladyCount \
+            FROM Zamestnanci z \
+            INNER JOIN Doklady d ON d.ZAM_ID = z.ID AND d.Rok = ? \
+            GROUP BY z.ID, z.Meno, z.Priezvisko \
+            HAVING TotalPreplatene > 0 \
+            ORDER BY z.Priezvisko COLLATE NOCASE, z.Meno COLLATE NOCASE",
+        )?;
+
+        let rows = stmt.query_map([rok], |row| {
+            Ok(ReportRow {
+                id: row.get(0)?,
+                meno: row.get(1)?,
+                priezvisko: row.get(2)?,
+                total_preplatene: row.get(3)?,
+                doklady_count: row.get(4)?,
+            })
+        })?;
+
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Yearly report for SportDoklady - returns employees with preplatene > 0 for the given year
+    pub fn get_yearly_sport_report(&self, rok: i32) -> SqliteResult<Vec<ReportRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT \
+                z.ID, z.Meno, z.Priezvisko, \
+                COALESCE(SUM(d.Preplatene), 0) AS TotalPreplatene, \
+                COUNT(d.ID) AS DokladyCount \
+            FROM Zamestnanci z \
+            INNER JOIN SportDoklady d ON d.ZAM_ID = z.ID AND d.Rok = ? \
+            GROUP BY z.ID, z.Meno, z.Priezvisko \
+            HAVING TotalPreplatene > 0 \
+            ORDER BY z.Priezvisko COLLATE NOCASE, z.Meno COLLATE NOCASE",
+        )?;
+
+        let rows = stmt.query_map([rok], |row| {
+            Ok(ReportRow {
+                id: row.get(0)?,
+                meno: row.get(1)?,
+                priezvisko: row.get(2)?,
+                total_preplatene: row.get(3)?,
+                doklady_count: row.get(4)?,
+            })
+        })?;
+
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Monthly report for Doklady - filters by month extracted from Datum field
+    pub fn get_monthly_doklady_report(&self, rok: i32, mesiac: i32) -> SqliteResult<Vec<ReportRow>> {
+        let conn = self.conn.lock().unwrap();
+        // Datum format can be DD.MM.YYYY or YYYY-MM-DD, handle both
+        let mut stmt = conn.prepare(
+            "SELECT \
+                z.ID, z.Meno, z.Priezvisko, \
+                COALESCE(SUM(d.Preplatene), 0) AS TotalPreplatene, \
+                COUNT(d.ID) AS DokladyCount \
+            FROM Zamestnanci z \
+            INNER JOIN Doklady d ON d.ZAM_ID = z.ID AND d.Rok = ? \
+            WHERE (\
+                (d.Datum LIKE '__.__.' || ? AND CAST(SUBSTR(d.Datum, 4, 2) AS INTEGER) = ?) OR \
+                (d.Datum LIKE ?||'-'||printf('%02d', ?)||'-%') \
+            ) \
+            GROUP BY z.ID, z.Meno, z.Priezvisko \
+            HAVING TotalPreplatene > 0 \
+            ORDER BY z.Priezvisko COLLATE NOCASE, z.Meno COLLATE NOCASE",
+        )?;
+
+        let rows = stmt.query_map(rusqlite::params![rok, rok, mesiac, rok, mesiac], |row| {
+            Ok(ReportRow {
+                id: row.get(0)?,
+                meno: row.get(1)?,
+                priezvisko: row.get(2)?,
+                total_preplatene: row.get(3)?,
+                doklady_count: row.get(4)?,
+            })
+        })?;
+
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Monthly report for SportDoklady - filters by month extracted from Datum field
+    pub fn get_monthly_sport_report(&self, rok: i32, mesiac: i32) -> SqliteResult<Vec<ReportRow>> {
+        let conn = self.conn.lock().unwrap();
+        // Datum format can be DD.MM.YYYY or YYYY-MM-DD, handle both
+        let mut stmt = conn.prepare(
+            "SELECT \
+                z.ID, z.Meno, z.Priezvisko, \
+                COALESCE(SUM(d.Preplatene), 0) AS TotalPreplatene, \
+                COUNT(d.ID) AS DokladyCount \
+            FROM Zamestnanci z \
+            INNER JOIN SportDoklady d ON d.ZAM_ID = z.ID AND d.Rok = ? \
+            WHERE (\
+                (d.Datum LIKE '__.__.' || ? AND CAST(SUBSTR(d.Datum, 4, 2) AS INTEGER) = ?) OR \
+                (d.Datum LIKE ?||'-'||printf('%02d', ?)||'-%') \
+            ) \
+            GROUP BY z.ID, z.Meno, z.Priezvisko \
+            HAVING TotalPreplatene > 0 \
+            ORDER BY z.Priezvisko COLLATE NOCASE, z.Meno COLLATE NOCASE",
+        )?;
+
+        let rows = stmt.query_map(rusqlite::params![rok, rok, mesiac, rok, mesiac], |row| {
+            Ok(ReportRow {
+                id: row.get(0)?,
+                meno: row.get(1)?,
+                priezvisko: row.get(2)?,
+                total_preplatene: row.get(3)?,
+                doklady_count: row.get(4)?,
+            })
+        })?;
+
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 }
 

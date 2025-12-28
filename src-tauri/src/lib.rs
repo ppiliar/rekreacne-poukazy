@@ -1,6 +1,6 @@
 mod db;
 
-use db::{Database, Doklad, Rok, Zamestnanec, ZamestnanecReportRow};
+use db::{Database, Doklad, Rok, Zamestnanec, ZamestnanecReportRow, ReportRow};
 use db::SportDoklad;
 use std::sync::OnceLock;
 
@@ -214,6 +214,10 @@ pub fn run() {
             update_sport_doklad,
             remove_sport_doklad,
             get_sport_roky,
+            get_yearly_doklady_report,
+            get_yearly_sport_report,
+            get_monthly_doklady_report,
+            get_monthly_sport_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -326,5 +330,37 @@ fn get_sport_roky() -> Result<Vec<Rok>, String> {
     DB.get()
         .ok_or("Database not initialized")?
         .get_sport_roky()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_yearly_doklady_report(rok: i32) -> Result<Vec<ReportRow>, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_yearly_doklady_report(rok)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_yearly_sport_report(rok: i32) -> Result<Vec<ReportRow>, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_yearly_sport_report(rok)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_monthly_doklady_report(rok: i32, mesiac: i32) -> Result<Vec<ReportRow>, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_monthly_doklady_report(rok, mesiac)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_monthly_sport_report(rok: i32, mesiac: i32) -> Result<Vec<ReportRow>, String> {
+    DB.get()
+        .ok_or("Database not initialized")?
+        .get_monthly_sport_report(rok, mesiac)
         .map_err(|e| e.to_string())
 }

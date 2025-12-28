@@ -252,6 +252,121 @@ export async function invoke(command, args = {}) {
       return null
     }
 
+    case 'get_yearly_doklady_report': {
+      if (!initialized) throw 'Database not initialized'
+      const rok = Number(args.rok)
+
+      // Group doklady by employee for the given year
+      const empMap = new Map()
+      for (const d of doklady) {
+        if (d.Rok !== rok) continue
+        const zam = zamestnanci.find(z => z.ID === d.ZamID)
+        if (!zam) continue
+
+        if (!empMap.has(d.ZamID)) {
+          empMap.set(d.ZamID, { ID: d.ZamID, Meno: zam.Meno, Priezvisko: zam.Priezvisko, TotalPreplatene: 0, DokladyCount: 0 })
+        }
+        const row = empMap.get(d.ZamID)
+        row.TotalPreplatene = round2(row.TotalPreplatene + toNumber(d.Preplatene))
+        row.DokladyCount++
+      }
+
+      // Filter out employees with 0 preplatene
+      return Array.from(empMap.values())
+        .filter(r => r.TotalPreplatene > 0)
+        .sort((a, b) => a.Priezvisko.localeCompare(b.Priezvisko, 'sk'))
+    }
+
+    case 'get_yearly_sport_report': {
+      if (!initialized) throw 'Database not initialized'
+      const rok = Number(args.rok)
+
+      const empMap = new Map()
+      for (const d of sportDoklady) {
+        if (d.Rok !== rok) continue
+        const zam = zamestnanci.find(z => z.ID === d.ZamID)
+        if (!zam) continue
+
+        if (!empMap.has(d.ZamID)) {
+          empMap.set(d.ZamID, { ID: d.ZamID, Meno: zam.Meno, Priezvisko: zam.Priezvisko, TotalPreplatene: 0, DokladyCount: 0 })
+        }
+        const row = empMap.get(d.ZamID)
+        row.TotalPreplatene = round2(row.TotalPreplatene + toNumber(d.Preplatene))
+        row.DokladyCount++
+      }
+
+      return Array.from(empMap.values())
+        .filter(r => r.TotalPreplatene > 0)
+        .sort((a, b) => a.Priezvisko.localeCompare(b.Priezvisko, 'sk'))
+    }
+
+    case 'get_monthly_doklady_report': {
+      if (!initialized) throw 'Database not initialized'
+      const rok = Number(args.rok)
+      const mesiac = Number(args.mesiac)
+
+      const empMap = new Map()
+      for (const d of doklady) {
+        if (d.Rok !== rok) continue
+        // Parse month from Datum (DD.MM.YYYY or YYYY-MM-DD)
+        const datum = d.Datum || ''
+        let docMonth = null
+        const ddmmMatch = datum.match(/^\d{1,2}\.(\d{1,2})\.\d{4}$/)
+        if (ddmmMatch) docMonth = Number.parseInt(ddmmMatch[1], 10)
+        const isoMatch = datum.match(/^\d{4}-(\d{2})-\d{2}$/)
+        if (isoMatch) docMonth = Number.parseInt(isoMatch[1], 10)
+
+        if (docMonth !== mesiac) continue
+
+        const zam = zamestnanci.find(z => z.ID === d.ZamID)
+        if (!zam) continue
+
+        if (!empMap.has(d.ZamID)) {
+          empMap.set(d.ZamID, { ID: d.ZamID, Meno: zam.Meno, Priezvisko: zam.Priezvisko, TotalPreplatene: 0, DokladyCount: 0 })
+        }
+        const row = empMap.get(d.ZamID)
+        row.TotalPreplatene = round2(row.TotalPreplatene + toNumber(d.Preplatene))
+        row.DokladyCount++
+      }
+
+      return Array.from(empMap.values())
+        .filter(r => r.TotalPreplatene > 0)
+        .sort((a, b) => a.Priezvisko.localeCompare(b.Priezvisko, 'sk'))
+    }
+
+    case 'get_monthly_sport_report': {
+      if (!initialized) throw 'Database not initialized'
+      const rok = Number(args.rok)
+      const mesiac = Number(args.mesiac)
+
+      const empMap = new Map()
+      for (const d of sportDoklady) {
+        if (d.Rok !== rok) continue
+        const datum = d.Datum || ''
+        let docMonth = null
+        const ddmmMatch = datum.match(/^\d{1,2}\.(\d{1,2})\.\d{4}$/)
+        if (ddmmMatch) docMonth = Number.parseInt(ddmmMatch[1], 10)
+        const isoMatch = datum.match(/^\d{4}-(\d{2})-\d{2}$/)
+        if (isoMatch) docMonth = Number.parseInt(isoMatch[1], 10)
+
+        if (docMonth !== mesiac) continue
+
+        const zam = zamestnanci.find(z => z.ID === d.ZamID)
+        if (!zam) continue
+
+        if (!empMap.has(d.ZamID)) {
+          empMap.set(d.ZamID, { ID: d.ZamID, Meno: zam.Meno, Priezvisko: zam.Priezvisko, TotalPreplatene: 0, DokladyCount: 0 })
+        }
+        const row = empMap.get(d.ZamID)
+        row.TotalPreplatene = round2(row.TotalPreplatene + toNumber(d.Preplatene))
+        row.DokladyCount++
+      }
+
+      return Array.from(empMap.values())
+        .filter(r => r.TotalPreplatene > 0)
+        .sort((a, b) => a.Priezvisko.localeCompare(b.Priezvisko, 'sk'))
+    }
+
     case 'add_zamestnanec': {
       if (!initialized) throw 'Database not initialized'
 

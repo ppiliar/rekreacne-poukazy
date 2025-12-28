@@ -18,6 +18,7 @@ import DokladyEdit from './components/DokladyEdit.vue'
 import SportDoklady from './components/SportDoklady.vue'
 import SportDokladyAdd from './components/SportDokladyAdd.vue'
 import SportDokladyEdit from './components/SportDokladyEdit.vue'
+import Reports from './components/Reports.vue'
 import { invoke } from '@tauri-apps/api/core'
 
 export default {
@@ -32,7 +33,8 @@ export default {
     DokladyEdit,
     SportDoklady,
     SportDokladyAdd,
-    SportDokladyEdit
+    SportDokladyEdit,
+    Reports
   },
   provide() {
     return {

@@ -101,7 +101,7 @@ describe('Zamestnanci.vue', () => {
     expect(toast.add).toHaveBeenCalledWith(expect.objectContaining({ severity: 'success' }))
   })
 
-  test('printAllPdf loads report rows once and calls window.print', async () => {
+  test('loadReportRows loads report data correctly', async () => {
     invoke.mockResolvedValueOnce([]) // initial get_zamestnanci
 
     const wrapper = shallowMount(Zamestnanci, {
@@ -119,7 +119,7 @@ describe('Zamestnanci.vue', () => {
       { ID: 2, Meno: 'Peter', Priezvisko: 'Hronec', TotalSuma: 200, TotalPreplatene: 0 }
     ])
 
-    await wrapper.vm.printAllPdf()
+    await wrapper.vm.loadReportRows()
 
     expect(invoke).toHaveBeenCalledWith('get_zamestnanci_report', { rok: year })
     expect(wrapper.vm.reportRows).toHaveLength(2)
@@ -127,8 +127,6 @@ describe('Zamestnanci.vue', () => {
     // totals are strings; validate numerically
     expect(parseDecimal(wrapper.vm.reportTotals.totalSuma)).toBeCloseTo(300)
     expect(parseDecimal(wrapper.vm.reportTotals.totalPreplatene)).toBeCloseTo(55)
-
-    expect(window.print).toHaveBeenCalled()
   })
 
   test('report remaining is computed correctly across multiple employees (cap at 0)', async () => {
@@ -151,7 +149,7 @@ describe('Zamestnanci.vue', () => {
       { ID: 3, Meno: 'C', Priezvisko: 'Gamma', TotalSuma: 0, TotalPreplatene: 300 }
     ])
 
-    await wrapper.vm.printAllPdf()
+    await wrapper.vm.loadReportRows()
 
     expect(invoke).toHaveBeenCalledWith('get_zamestnanci_report', { rok: year })
 
