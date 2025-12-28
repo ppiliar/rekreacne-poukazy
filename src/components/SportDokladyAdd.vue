@@ -124,7 +124,7 @@
 
           <div class="form-row">
             <label class="form-label" for="schvalene">Schválené</label>
-            <Dropdown id="schvalene" v-model="form.schvalene" :options="schvaleneOptions" class="form-field" />
+            <Select id="schvalene" v-model="form.schvalene" :options="schvaleneOptions" class="form-field" />
           </div>
 
           <div class="form-row">
@@ -155,7 +155,7 @@ import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import DatePicker from 'primevue/datepicker'
-import Dropdown from 'primevue/dropdown'
+import Select from 'primevue/select'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import Textarea from 'primevue/textarea'
@@ -166,7 +166,7 @@ const PREPLATENIE_RATE = 0.55
 export default {
   name: 'SportDokladyAdd',
   props: ['compData'],
-  components: { ThemeToggle, Button, Checkbox, DatePicker, Dropdown, InputNumber, InputText, Textarea },
+  components: { ThemeToggle, Button, Checkbox, DatePicker, Select, InputNumber, InputText, Textarea },
   data() {
     return {
       schvaleneOptions: ['Schválené', 'Čakajúce', 'Zamietnuté'],

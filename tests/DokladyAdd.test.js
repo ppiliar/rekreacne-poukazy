@@ -36,7 +36,7 @@ describe('DokladyAdd.vue', () => {
     const wrapper = shallowMount(DokladyAdd, {
       props: { compData: 10 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Dropdown: true, InputNumber: true, Textarea: true },
+        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Select: true, InputNumber: true, Textarea: true },
         mocks: { $toast: toast }
       }
     })
@@ -64,7 +64,7 @@ describe('DokladyAdd.vue', () => {
     const wrapper = shallowMount(DokladyAdd, {
       props: { compData: 10 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Dropdown: true, InputNumber: true, Textarea: true },
+        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Select: true, InputNumber: true, Textarea: true },
         mocks: { $toast: toast }
       }
     })
@@ -111,7 +111,7 @@ describe('DokladyAdd.vue', () => {
     const wrapper = shallowMount(DokladyAdd, {
       props: { compData: 11 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Dropdown: true, InputNumber: true, Textarea: true },
+        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Select: true, InputNumber: true, Textarea: true },
         mocks: { $toast: toast }
       }
     })

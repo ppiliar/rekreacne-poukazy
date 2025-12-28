@@ -56,7 +56,7 @@
 
           <div class="form-row">
             <label class="form-label" for="schvalene">Schválené</label>
-            <Dropdown
+            <Select
               id="schvalene"
               v-model="form.schvalene"
               :options="schvaleneOptions"
@@ -91,7 +91,7 @@ import { formatDate } from '../utils/dateFormat'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
 import DatePicker from 'primevue/datepicker'
-import Dropdown from 'primevue/dropdown'
+import Select from 'primevue/select'
 import InputNumber from 'primevue/inputnumber'
 import Textarea from 'primevue/textarea'
 
@@ -101,7 +101,7 @@ const PREPLATENIE_RATE = 0.55
 export default {
   name: 'DokladyAdd',
   props: ['compData'],
-  components: { ThemeToggle, Button, DatePicker, Dropdown, InputNumber, Textarea },
+  components: { ThemeToggle, Button, DatePicker, Select, InputNumber, Textarea },
   data() {
     return {
       schvaleneOptions: ['Schválené', 'Čakajúce', 'Zamietnuté'],

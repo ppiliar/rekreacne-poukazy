@@ -35,7 +35,7 @@ describe('DokladyEdit.vue', () => {
     const wrapper = shallowMount(DokladyEdit, {
       props: { compData: { zamId: 10, dokladId: 7 } },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Dropdown: true, InputNumber: true, Textarea: true },
+        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Select: true, InputNumber: true, Textarea: true },
         mocks: { $toast: toast }
       }
     })
@@ -62,7 +62,7 @@ describe('DokladyEdit.vue', () => {
     const wrapper = shallowMount(DokladyEdit, {
       props: { compData: { zamId: 11, dokladId: 8 } },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Dropdown: true, InputNumber: true, Textarea: true },
+        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Select: true, InputNumber: true, Textarea: true },
         mocks: { $toast: toast }
       }
     })
@@ -90,7 +90,7 @@ describe('DokladyEdit.vue', () => {
     const wrapper = shallowMount(DokladyEdit, {
       props: { compData: { zamId: 12, dokladId: 9 } },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Dropdown: true, InputNumber: true, Textarea: true },
+        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Select: true, InputNumber: true, Textarea: true },
         mocks: { $toast: toast }
       }
     })
@@ -118,7 +118,7 @@ describe('DokladyEdit.vue', () => {
     const wrapper = shallowMount(DokladyEdit, {
       props: { compData: { zamId: 10, dokladId: 7 } },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Dropdown: true, InputNumber: true, Textarea: true },
+        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Select: true, InputNumber: true, Textarea: true },
         mocks: { $toast: toast }
       }
     })
@@ -170,7 +170,7 @@ describe('DokladyEdit.vue', () => {
     const wrapper = shallowMount(DokladyEdit, {
       props: { compData: { zamId: 13, dokladId: 10 } },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Dropdown: true, InputNumber: true, Textarea: true },
+        stubs: { ThemeToggle: true, Button: true, DatePicker: true, Select: true, InputNumber: true, Textarea: true },
         mocks: { $toast: toast }
       }
     })

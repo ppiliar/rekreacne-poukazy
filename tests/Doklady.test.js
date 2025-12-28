@@ -65,7 +65,7 @@ describe('Doklady.vue', () => {
           Button: true,
           DataTable: true,
           Column: true,
-          Dropdown: true,
+          Select: true,
           Knob: true
         },
         mocks: {
@@ -113,7 +113,7 @@ describe('Doklady.vue', () => {
     const wrapper = shallowMount(Doklady, {
       props: { compData: 123 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Dropdown: true, Knob: true },
+        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Select: true, Knob: true },
         mocks: { $toast: toast, $confirm: confirm }
       }
     })
@@ -139,7 +139,7 @@ describe('Doklady.vue', () => {
     const wrapper = shallowMount(Doklady, {
       props: { compData: 123 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Dropdown: true, Knob: true },
+        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Select: true, Knob: true },
         mocks: { $toast: toast, $confirm: confirm }
       }
     })
@@ -165,7 +165,7 @@ describe('Doklady.vue', () => {
     const wrapper = shallowMount(Doklady, {
       props: { compData: 123 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Dropdown: true, Knob: true },
+        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Select: true, Knob: true },
         mocks: { $toast: toast, $confirm: confirm }
       }
     })
@@ -198,7 +198,7 @@ describe('Doklady.vue', () => {
     const wrapper = shallowMount(Doklady, {
       props: { compData: 123 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Dropdown: true, Knob: true },
+        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Select: true, Knob: true },
         mocks: { $toast: toast, $confirm: confirm }
       }
     })
@@ -225,7 +225,7 @@ describe('Doklady.vue', () => {
     const wrapper = shallowMount(Doklady, {
       props: { compData: 123 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Dropdown: true, Knob: true },
+        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Select: true, Knob: true },
         mocks: { $toast: toast, $confirm: confirm }
       }
     })

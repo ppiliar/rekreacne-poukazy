@@ -54,7 +54,7 @@ describe('SportDoklady.vue', () => {
     const wrapper = shallowMount(SportDoklady, {
       props: { compData: 123 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Dropdown: true, Knob: true },
+        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Select: true, Knob: true },
         mocks: { $toast: toast, $confirm: confirm }
       }
     })
@@ -90,7 +90,7 @@ describe('SportDoklady.vue', () => {
     const wrapper = shallowMount(SportDoklady, {
       props: { compData: 123 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Dropdown: true, Knob: true },
+        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Select: true, Knob: true },
         mocks: { $toast: toast, $confirm: confirm }
       }
     })
@@ -120,7 +120,7 @@ describe('SportDoklady.vue', () => {
     const wrapper = shallowMount(SportDoklady, {
       props: { compData: 123 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Dropdown: true, Knob: true },
+        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Select: true, Knob: true },
         mocks: { $toast: toast, $confirm: confirm }
       }
     })
@@ -154,7 +154,7 @@ describe('SportDoklady.vue', () => {
     const wrapper = shallowMount(SportDoklady, {
       props: { compData: 123 },
       global: {
-        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Dropdown: true, Knob: true },
+        stubs: { ThemeToggle: true, Button: true, DataTable: true, Column: true, Select: true, Knob: true },
         mocks: { $toast: toast, $confirm: confirm }
       }
     })

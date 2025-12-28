@@ -57,7 +57,7 @@
           <Column style="width: 240px" bodyStyle="text-align:right">
             <template #header>
               <div class="table-controls-header">
-                <Dropdown
+                <Select
                   v-model="rok"
                   :options="roky"
                   optionLabel="Rok"
@@ -136,7 +136,7 @@ import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
-import Dropdown from 'primevue/dropdown'
+import Select from 'primevue/select'
 import Knob from 'primevue/knob'
 import { formatDecimal, parseDecimal } from '../utils/numberFormat'
 
@@ -155,7 +155,7 @@ export default {
     Button,
     DataTable,
     Column,
-    Dropdown,
+    Select,
     Knob
   },
   data() {

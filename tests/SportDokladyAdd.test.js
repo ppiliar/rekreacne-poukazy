@@ -39,7 +39,7 @@ describe('SportDokladyAdd.vue', () => {
           Button: true,
           Checkbox: true,
           DatePicker: true,
-          Dropdown: true,
+          Select: true,
           InputNumber: true,
           InputText: true,
           Textarea: true
@@ -76,7 +76,7 @@ describe('SportDokladyAdd.vue', () => {
           Button: true,
           Checkbox: true,
           DatePicker: true,
-          Dropdown: true,
+          Select: true,
           InputNumber: true,
           InputText: true,
           Textarea: true
@@ -133,7 +133,7 @@ describe('SportDokladyAdd.vue', () => {
           Button: true,
           Checkbox: true,
           DatePicker: true,
-          Dropdown: true,
+          Select: true,
           InputNumber: true,
           InputText: true,
           Textarea: true
