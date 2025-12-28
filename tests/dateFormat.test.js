@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { parseDate, formatDate } from '../src/utils/dateFormat'
+import { parseDate, formatDate, formatDateDisplay, formatDateRange } from '../src/utils/dateFormat'
 
 describe('dateFormat', () => {
   describe('parseDate', () => {
@@ -80,6 +80,58 @@ describe('dateFormat', () => {
       const parsed = parseDate(input)
       const formatted = formatDate(parsed)
       expect(formatted).toBe('2024-12-25')
+    })
+  })
+
+  describe('formatDateDisplay', () => {
+    test('returns dash for empty or null values', () => {
+      expect(formatDateDisplay(null)).toBe('-')
+      expect(formatDateDisplay(undefined)).toBe('-')
+      expect(formatDateDisplay('')).toBe('-')
+      expect(formatDateDisplay('-')).toBe('-')
+    })
+
+    test('formats ISO date string to Slovak format (DD.MM.YYYY)', () => {
+      expect(formatDateDisplay('2024-12-25')).toBe('25.12.2024')
+      expect(formatDateDisplay('2024-03-05')).toBe('05.03.2024')
+    })
+
+    test('formats Date object to Slovak format', () => {
+      const date = new Date(2024, 11, 25)
+      expect(formatDateDisplay(date)).toBe('25.12.2024')
+    })
+
+    test('returns existing DD.MM.YYYY format as-is', () => {
+      expect(formatDateDisplay('25.12.2024')).toBe('25.12.2024')
+      expect(formatDateDisplay('05.03.2024')).toBe('05.03.2024')
+    })
+
+    test('returns dash for invalid date', () => {
+      expect(formatDateDisplay('invalid')).toBe('-')
+    })
+  })
+
+  describe('formatDateRange', () => {
+    test('returns dash when both dates are empty', () => {
+      expect(formatDateRange('', '')).toBe('-')
+      expect(formatDateRange(null, null)).toBe('-')
+    })
+
+    test('returns single date when only one is provided', () => {
+      expect(formatDateRange('2024-12-25', '')).toBe('25.12.2024')
+      expect(formatDateRange('', '2024-12-25')).toBe('25.12.2024')
+    })
+
+    test('formats same-year different-month range', () => {
+      expect(formatDateRange('2024-11-01', '2024-12-31')).toBe('01.11. – 31.12.2024')
+    })
+
+    test('formats same-month range extra compactly', () => {
+      expect(formatDateRange('2024-12-01', '2024-12-15')).toBe('01. – 15.12.2024')
+    })
+
+    test('formats cross-year range with full dates', () => {
+      expect(formatDateRange('2024-12-01', '2025-01-31')).toBe('01.12.2024 – 31.01.2025')
     })
   })
 })

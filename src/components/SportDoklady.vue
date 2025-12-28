@@ -20,18 +20,23 @@
     <main class="page-main">
       <div class="summary-grid">
         <div class="dashboard">
-          <h1 class="employee-name">{{ zamestnanec.Meno }} {{ zamestnanec.Priezvisko }}</h1>
+          <div class="employee-header">
+            <h1 class="employee-name">{{ zamestnanec.Meno }} {{ zamestnanec.Priezvisko }}</h1>
+            <span class="page-badge badge-sport">
+              <DumbbellIcon class="badge-icon" /> Športové
+            </span>
+          </div>
           <div class="stat-row">
             <div class="label">Cena dokladov celkom:</div>
-            <div class="value">{{ celkSuma }}</div>
+            <div class="value">{{ celkSuma }} €</div>
           </div>
           <div class="stat-row">
             <div class="label">Celkovo preplatené (schválené):</div>
-            <div class="value">{{ celkPrepSchvalene }}</div>
+            <div class="value">{{ celkPrepSchvalene }} €</div>
           </div>
           <div class="stat-row">
             <div class="label">Možné preplatiť:</div>
-            <div class="value">{{ moznePrep }}</div>
+            <div class="value">{{ moznePrep }} €</div>
           </div>
         </div>
 
@@ -43,37 +48,40 @@
         </div>
       </div>
 
+      <div class="filter-bar">
+        <div class="filter-bar-left">
+          <span class="filter-label">Rok:</span>
+          <Select
+            v-model="rok"
+            :options="roky"
+            optionLabel="Rok"
+            optionValue="Rok"
+            class="year-select"
+          />
+        </div>
+      </div>
+
       <div class="table">
         <DataTable :value="tableData" dataKey="ID" stripedRows showGridlines>
-          <Column header="Dieťa" style="width: 220px">
+          <Column header="Dieťa" style="width: 160px">
             <template #body="{ data }">{{ dietaFormatter(data) }}</template>
           </Column>
-          <Column field="OrganizaciaNazov" header="Organizácia" style="width: 220px" />
-          <Column header="Obdobie" style="width: 180px">
+          <Column field="OrganizaciaNazov" header="Organizácia" style="width: 160px" />
+          <Column header="Obdobie" style="width: 200px">
             <template #body="{ data }">{{ obdobieFormatter(data) }}</template>
           </Column>
-          <Column field="Suma" header="Suma" style="width: 120px">
-            <template #body="{ data }">{{ sumaFormatter(data) }}</template>
+          <Column field="Suma" header="Suma" style="width: 100px" bodyStyle="text-align: right">
+            <template #body="{ data }">{{ sumaFormatter(data) }} €</template>
           </Column>
-          <Column field="Datum" header="Dátum" style="width: 140px" />
-          <Column field="Preplatene" header="Preplatené" style="width: 120px">
-            <template #body="{ data }">{{ prepFormatter(data) }}</template>
+          <Column field="Datum" header="Dátum" style="width: 110px">
+            <template #body="{ data }">{{ datumFormatter(data.Datum) }}</template>
           </Column>
-          <Column field="Schvalene" header="Schválené" style="width: 140px" />
+          <Column field="Preplatene" header="Preplatené" style="width: 100px" bodyStyle="text-align: right">
+            <template #body="{ data }">{{ prepFormatter(data) }} €</template>
+          </Column>
+          <Column field="Schvalene" header="Stav" style="width: 100px" />
           <Column field="Poznamka" header="Poznámka" />
-          <Column style="width: 240px" bodyStyle="text-align:right">
-            <template #header>
-              <div class="table-controls-header">
-                <Select
-                  v-model="rok"
-                  :options="roky"
-                  optionLabel="Rok"
-                  optionValue="Rok"
-                  placeholder="Rok"
-                  class="year-select"
-                />
-              </div>
-            </template>
+          <Column header="Akcie" style="width: 100px" bodyStyle="text-align:right">
             <template #body="{ data }">
               <div class="row-actions">
                 <Button severity="warn" rounded text @click.stop="edit(data.ID)">
@@ -143,7 +151,8 @@ import {
   Pencil as PencilIcon,
   Plus as PlusIcon,
   Printer as PrinterIcon,
-  Trash2 as Trash2Icon
+  Trash2 as Trash2Icon,
+  Dumbbell as DumbbellIcon
 } from 'lucide-vue-next'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
@@ -152,6 +161,7 @@ import Column from 'primevue/column'
 import Select from 'primevue/select'
 import Knob from 'primevue/knob'
 import { formatDecimal, parseDecimal } from '../utils/numberFormat'
+import { formatDateDisplay, formatDateRange } from '../utils/dateFormat'
 
 const MAX_PREPLATENIE = 275
 
@@ -164,6 +174,7 @@ export default {
     PrinterIcon,
     PencilIcon,
     Trash2Icon,
+    DumbbellIcon,
     ThemeToggle,
     Button,
     DataTable,
@@ -296,13 +307,13 @@ export default {
     dietaFormatter(row) {
       const meno = (row.DietaMeno || '').trim()
       const priezvisko = (row.DietaPriezvisko || '').trim()
-      return `${meno} ${priezvisko}`.trim()
+      return `${meno} ${priezvisko}`.trim() || '-'
     },
     obdobieFormatter(row) {
-      const od = (row.ObdobieOd || '').trim()
-      const d = (row.ObdobieDo || '').trim()
-      if (od && d) return `${od} – ${d}`
-      return od || d || ''
+      return formatDateRange(row.ObdobieOd, row.ObdobieDo)
+    },
+    datumFormatter(datum) {
+      return formatDateDisplay(datum)
     },
     sumaFormatter(row) {
       return formatDecimal(row.Suma)
@@ -320,6 +331,27 @@ export default {
   height: 100vh;
   display: flex;
   flex-direction: column;
+}
+
+.page-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.badge-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.badge-sport {
+  background: rgba(59, 130, 246, 0.15);  
+  color: #3b82f6;
+  border: 1px solid rgba(59, 130, 246, 0.3);
 }
 
 .dashboard {
@@ -358,20 +390,53 @@ export default {
   font-variant-numeric: tabular-nums;
 }
 
-.table {
+.employee-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.employee-name {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.filter-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   margin-top: 20px;
-  padding: 20px;
+  padding: 12px 16px;
   background: var(--app-card-bg);
   border: 1px solid var(--app-border-color);
   border-radius: 4px;
 }
 
-.employee-name {
-  margin: 0;
-  padding: 2px 0 8px;
-  font-size: 1.4rem;
-  font-weight: 700;
-  line-height: 1.2;
+.filter-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.filter-label {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.year-select {
+  width: 120px;
+}
+
+.table {
+  margin-top: 12px;
+  padding: 20px;
+  background: var(--app-card-bg);
+  border: 1px solid var(--app-border-color);
+  border-radius: 4px;
 }
 
 .progress {
