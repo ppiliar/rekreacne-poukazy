@@ -1,13 +1,52 @@
-[![Build status](https://ci.appveyor.com/api/projects/status/uhy8hmr1a01rgd08?svg=true)](https://ci.appveyor.com/project/ppiliar/rekreacne-poukazy)
-[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=ppiliar_rekreacne-poukazy&metric=alert_status)](https://sonarcloud.io/dashboard?id=ppiliar_rekreacne-poukazy)
+# Rekreačné poukazy
 
-# Rekreačné-poukazy
+Tauri v2 desktopová aplikácia na evidenciu rekreačných a športových poukazov pre zamestnancov.
 
-Electron aplikácia na evidenciu preplatených rekreačných poukazov 
+## Technológie
 
-## Tauri (aktuálna verzia)
+- **Frontend:** Vue 3 + PrimeVue (Aura theme)
+- **Backend:** Rust + Tauri v2
+- **Databáza:** SQLite (šifrovaná pomocou ChaCha20-Poly1305 + Argon2)
+- **Testovanie:** Vitest + Playwright
 
-### Build (Windows release)
+## Funkcie
+
+- Evidencia zamestnancov
+- Správa rekreačných dokladov (zájazdov)
+- Správa športových dokladov (pre deti)
+- Sledovanie limitov preplatenia (275 €)
+- Reporty (ročné/mesačné, podľa typu dokladu)
+- Tlač výpisov
+- Tmavý/svetlý režim
+
+## Screenshots
+
+![Zamestnanci](docs/zamestnanci.png)
+![Rekreačné doklady](docs/doklady-rekreacne.png)
+
+## Vývoj
+
+### Požiadavky
+
+- [Bun](https://bun.sh/) alebo Node.js
+- [Rust](https://rustup.rs/)
+- Tauri CLI: `cargo install tauri-cli`
+
+### Spustenie (development)
+
+```bash
+bun install
+bun run tauri:dev
+```
+
+### Testy
+
+```bash
+bun run test:unit      # Vitest unit testy
+bun run test:e2e       # Playwright E2E testy
+```
+
+## Build (Windows release)
 
 ```bash
 bun install
@@ -24,35 +63,8 @@ Výstupy:
 Sú dostupné 2 buildy:
 
 - **Inštalátor / štandardný build** (DB v per-user app data):
-	- `bun run tauri:build`
+  - `bun run tauri:build`
 - **Portable build** (DB vedľa `.exe`):
-	- `bun run tauri:build:portable` (bez inštalátorov)
+  - `bun run tauri:build:portable` (bez inštalátorov)
 
-Portable build vždy používa databázu `rekredb.db` vedľa spustiteľného súboru (v priečinku, kde je `.exe`).
-
-Portable build zámerne preskakuje generovanie `msi/nsis` bundle (výstup je iba `src-tauri/target/release/rekreacne-poukazy.exe`).
-
-## Screenshots
-
-![Zamestnanci](docs/rekre.png)
-![Doklady](docs/rekre1.png)
-## Project setup
-```
-npm install
-```
-
-### Compiles and hot-reloads for development
-```
-npm run electron:serve
-```
-
-### Compiles and minifies for production
-```
-npm run electron:build
-```
-
-## Pre-built binary for windows
-You can download pre-build binary [here](https://github.com/ppiliar/rekreacne-poukazy/releases/tag/v0.1.2)
-
-### Customize configuration
-See [Configuration Reference](https://cli.vuejs.org/config/).
+Portable build vždy používa databázu `rekredb.db` vedľa spustiteľného súboru.

@@ -2,7 +2,7 @@
   <div class="page">
     <header class="page-header">
       <div class="controls">
-        <Button severity="primary" @click="back">Späť</Button>
+        <Button severity="secondary" @click="back">Späť</Button>
       </div>
       <div class="controls-right">
         <ThemeToggle />

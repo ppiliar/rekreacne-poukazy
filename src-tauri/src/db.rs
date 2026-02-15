@@ -1,4 +1,5 @@
 use rusqlite::{Connection, Result as SqliteResult};
+use rusqlite_migration::{M, Migrations};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -109,57 +110,47 @@ pub struct Database {
 
 impl Database {
     pub fn new(db_path: PathBuf) -> SqliteResult<Self> {
-        let conn = Connection::open(db_path)?;
+        let mut conn = Connection::open(db_path)?;
+        Self::run_migrations(&mut conn)?;
         let db = Database {
             conn: Mutex::new(conn),
         };
-        db.init_tables()?;
         Ok(db)
     }
 
-    fn init_tables(&self) -> SqliteResult<()> {
-        let conn = self.conn.lock().unwrap();
+    fn run_migrations(conn: &mut Connection) -> SqliteResult<()> {
+        let migrations = Self::schema_migrations();
+        migrations.to_latest(conn).map_err(|e| {
+            rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(e.to_string())))
+        })?;
 
-        // Create base tables if missing (safe to call repeatedly)
-        conn.execute(
+        Ok(())
+    }
+
+    fn schema_migrations() -> Migrations<'static> {
+        Migrations::new(vec![M::up(
             "CREATE TABLE IF NOT EXISTS Zamestnanci (
                 Meno TEXT NOT NULL,
                 Priezvisko TEXT NOT NULL,
                 ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE
-            )",
-            [],
-        )?;
+            );
 
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS Doklady (
+            CREATE TABLE IF NOT EXISTS Doklady (
                 Suma NUMERIC NOT NULL,
                 Preplatene NUMERIC,
-                Datum TEXT DEFAULT '-',
+                Datum DATE,
                 Schvalene TEXT,
                 Poznamka TEXT,
                 Rok INTEGER NOT NULL,
                 ZAM_ID INTEGER NOT NULL,
                 ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
                 FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE CASCADE
-            )",
-            [],
-        )?;
+            );
 
-        // Migration: ensure Doklady has Datum column (older DBs)
-        let doklady_columns: Vec<String> = conn
-            .prepare("PRAGMA table_info(Doklady)")?
-            .query_map([], |row| row.get(1))?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        if !doklady_columns.iter().any(|c| c == "Datum") {
-            conn.execute("ALTER TABLE Doklady ADD COLUMN Datum TEXT DEFAULT '-'", [])?;
-        }
-
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS SportDoklady (
+            CREATE TABLE IF NOT EXISTS SportDoklady (
                 Suma NUMERIC NOT NULL,
                 Preplatene NUMERIC NOT NULL,
-                Datum TEXT NOT NULL DEFAULT '-',
+                Datum DATE,
                 Schvalene TEXT NOT NULL DEFAULT 'Čakajúce',
                 Poznamka TEXT NOT NULL DEFAULT '',
                 Rok INTEGER NOT NULL,
@@ -174,11 +165,85 @@ impl Database {
                 TrvalyPobytSR INTEGER NOT NULL DEFAULT 1,
                 ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
                 FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE CASCADE
-            )",
-            [],
-        )?;
+            );",
+        )])
+    }
 
-        Ok(())
+    fn normalize_date_to_iso(datum: &str) -> Option<String> {
+        let mut value = datum.trim();
+        if value.is_empty() || value == "-" {
+            return None;
+        }
+
+        // Handle datetime/timestamp values by keeping only date part.
+        if let Some((date_part, _)) = value.split_once('T') {
+            value = date_part;
+        }
+        if let Some((date_part, _)) = value.split_once(' ') {
+            value = date_part;
+        }
+        value = value.trim();
+
+        let parse_parts = |parts: Vec<&str>| -> Option<String> {
+            if parts.len() != 3 {
+                return None;
+            }
+
+            let (year, month, day) = if parts[0].len() == 4 {
+                // YYYY-M-D
+                (
+                    parts[0].parse::<i32>().ok()?,
+                    parts[1].parse::<u32>().ok()?,
+                    parts[2].parse::<u32>().ok()?,
+                )
+            } else {
+                // D-M-YYYY
+                (
+                    parts[2].parse::<i32>().ok()?,
+                    parts[1].parse::<u32>().ok()?,
+                    parts[0].parse::<u32>().ok()?,
+                )
+            };
+
+            if year > 0 && (1..=12).contains(&month) && (1..=31).contains(&day) {
+                Some(format!("{year:04}-{month:02}-{day:02}"))
+            } else {
+                None
+            }
+        };
+
+        if value.contains('/') {
+            if let Some(iso) = parse_parts(value.split('/').collect()) {
+                return Some(iso);
+            }
+        }
+
+        if value.contains('.') {
+            if let Some(iso) = parse_parts(value.split('.').collect()) {
+                return Some(iso);
+            }
+        }
+
+        if value.contains('-') {
+            if let Some(iso) = parse_parts(value.split('-').collect()) {
+                return Some(iso);
+            }
+        }
+
+        None
+    }
+
+    fn normalize_or_preserve_date(datum: &str) -> Option<String> {
+        if let Some(iso) = Self::normalize_date_to_iso(datum) {
+            return Some(iso);
+        }
+
+        let trimmed = datum.trim();
+        if trimmed.is_empty() || trimmed == "-" {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
     }
 
     fn round2(value: f64) -> f64 {
@@ -327,10 +392,12 @@ impl Database {
         rok: i32,
         zam_id: i32,
     ) -> SqliteResult<()> {
+        let normalized = Self::normalize_or_preserve_date(datum);
+
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO Doklady (Suma, Preplatene, Datum, Schvalene, Poznamka, Rok, ZAM_ID) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            rusqlite::params![suma, preplatene, datum, schvalene, poznamka, rok, zam_id],
+            rusqlite::params![suma, preplatene, normalized, schvalene, poznamka, rok, zam_id],
         )?;
         Ok(())
     }
@@ -345,10 +412,12 @@ impl Database {
         poznamka: &str,
         rok: i32,
     ) -> SqliteResult<()> {
+        let normalized = Self::normalize_or_preserve_date(datum);
+
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "UPDATE Doklady SET Suma=?, Preplatene=?, Datum=?, Schvalene=?, Poznamka=?, Rok=? WHERE ID=?",
-            rusqlite::params![suma, preplatene, datum, schvalene, poznamka, rok, id],
+            rusqlite::params![suma, preplatene, normalized, schvalene, poznamka, rok, id],
         )?;
         Ok(())
     }
@@ -433,6 +502,7 @@ impl Database {
         clenstvo_6m: i32,
         trvaly_pobyt_sr: i32,
     ) -> SqliteResult<()> {
+        let normalized = Self::normalize_or_preserve_date(datum);
         let preplatene = self.compute_sport_preplatene(zam_id, rok, suma, schvalene, None)?;
 
         let conn = self.conn.lock().unwrap();
@@ -442,7 +512,7 @@ impl Database {
             rusqlite::params![
                 suma,
                 preplatene,
-                datum,
+                normalized,
                 schvalene,
                 poznamka,
                 rok,
@@ -478,6 +548,7 @@ impl Database {
         clenstvo_6m: i32,
         trvaly_pobyt_sr: i32,
     ) -> SqliteResult<()> {
+        let normalized = Self::normalize_or_preserve_date(datum);
         let preplatene = self.compute_sport_preplatene(zam_id, rok, suma, schvalene, Some(id))?;
 
         let conn = self.conn.lock().unwrap();
@@ -486,7 +557,7 @@ impl Database {
             rusqlite::params![
                 suma,
                 preplatene,
-                datum,
+                normalized,
                 schvalene,
                 poznamka,
                 rok,
@@ -638,7 +709,7 @@ impl Database {
     /// Monthly report for Doklady - filters by month extracted from Datum field
     pub fn get_monthly_doklady_report(&self, rok: i32, mesiac: i32) -> SqliteResult<Vec<ReportRow>> {
         let conn = self.conn.lock().unwrap();
-        // Datum format can be DD.MM.YYYY or YYYY-MM-DD, handle both
+        // Uses normalized Datum DATE column (ISO YYYY-MM-DD) for reliable month filtering.
         let mut stmt = conn.prepare(
             "SELECT \
                 z.ID, z.Meno, z.Priezvisko, \
@@ -646,16 +717,16 @@ impl Database {
                 COUNT(d.ID) AS DokladyCount \
             FROM Zamestnanci z \
             INNER JOIN Doklady d ON d.ZAM_ID = z.ID AND d.Rok = ? \
-            WHERE (\
-                (d.Datum LIKE '__.__.' || ? AND CAST(SUBSTR(d.Datum, 4, 2) AS INTEGER) = ?) OR \
-                (d.Datum LIKE ?||'-'||printf('%02d', ?)||'-%') \
+            WHERE d.Datum IS NOT NULL AND (\
+                CAST(strftime('%m', d.Datum) AS INTEGER) = ? OR \
+                (REPLACE(TRIM(d.Datum), '/', '.') LIKE '%.%.%' AND CAST(SUBSTR(REPLACE(TRIM(d.Datum), '/', '.'), INSTR(REPLACE(TRIM(d.Datum), '/', '.'), '.') + 1, INSTR(SUBSTR(REPLACE(TRIM(d.Datum), '/', '.'), INSTR(REPLACE(TRIM(d.Datum), '/', '.'), '.') + 1), '.') - 1) AS INTEGER) = ?)\
             ) \
             GROUP BY z.ID, z.Meno, z.Priezvisko \
             HAVING TotalPreplatene > 0 \
             ORDER BY z.Priezvisko COLLATE NOCASE, z.Meno COLLATE NOCASE",
         )?;
 
-        let rows = stmt.query_map(rusqlite::params![rok, rok, mesiac, rok, mesiac], |row| {
+        let rows = stmt.query_map(rusqlite::params![rok, mesiac, mesiac], |row| {
             Ok(ReportRow {
                 id: row.get(0)?,
                 meno: row.get(1)?,
@@ -671,7 +742,7 @@ impl Database {
     /// Monthly report for SportDoklady - filters by month extracted from Datum field
     pub fn get_monthly_sport_report(&self, rok: i32, mesiac: i32) -> SqliteResult<Vec<ReportRow>> {
         let conn = self.conn.lock().unwrap();
-        // Datum format can be DD.MM.YYYY or YYYY-MM-DD, handle both
+        // Uses normalized Datum DATE column (ISO YYYY-MM-DD) for reliable month filtering.
         let mut stmt = conn.prepare(
             "SELECT \
                 z.ID, z.Meno, z.Priezvisko, \
@@ -679,16 +750,16 @@ impl Database {
                 COUNT(d.ID) AS DokladyCount \
             FROM Zamestnanci z \
             INNER JOIN SportDoklady d ON d.ZAM_ID = z.ID AND d.Rok = ? \
-            WHERE (\
-                (d.Datum LIKE '__.__.' || ? AND CAST(SUBSTR(d.Datum, 4, 2) AS INTEGER) = ?) OR \
-                (d.Datum LIKE ?||'-'||printf('%02d', ?)||'-%') \
+            WHERE d.Datum IS NOT NULL AND (\
+                CAST(strftime('%m', d.Datum) AS INTEGER) = ? OR \
+                (REPLACE(TRIM(d.Datum), '/', '.') LIKE '%.%.%' AND CAST(SUBSTR(REPLACE(TRIM(d.Datum), '/', '.'), INSTR(REPLACE(TRIM(d.Datum), '/', '.'), '.') + 1, INSTR(SUBSTR(REPLACE(TRIM(d.Datum), '/', '.'), INSTR(REPLACE(TRIM(d.Datum), '/', '.'), '.') + 1), '.') - 1) AS INTEGER) = ?)\
             ) \
             GROUP BY z.ID, z.Meno, z.Priezvisko \
             HAVING TotalPreplatene > 0 \
             ORDER BY z.Priezvisko COLLATE NOCASE, z.Meno COLLATE NOCASE",
         )?;
 
-        let rows = stmt.query_map(rusqlite::params![rok, rok, mesiac, rok, mesiac], |row| {
+        let rows = stmt.query_map(rusqlite::params![rok, mesiac, mesiac], |row| {
             Ok(ReportRow {
                 id: row.get(0)?,
                 meno: row.get(1)?,

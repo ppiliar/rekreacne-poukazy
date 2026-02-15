@@ -19,8 +19,16 @@ const defaultStubs = {
   DataTable: true,
   Column: true,
   Select: true,
-  BarChart3Icon: true,
   Transition: true
+}
+
+function isReportCommand(cmd) {
+  return [
+    'get_yearly_doklady_report',
+    'get_yearly_sport_report',
+    'get_monthly_doklady_report',
+    'get_monthly_sport_report'
+  ].includes(cmd)
 }
 
 describe('Reports.vue', () => {
@@ -34,6 +42,7 @@ describe('Reports.vue', () => {
     invoke.mockImplementation(async cmd => {
       if (cmd === 'get_roky') return [{ Rok: 2024 }, { Rok: 2023 }]
       if (cmd === 'get_sport_roky') return [{ Rok: 2025 }, { Rok: 2024 }]
+      if (isReportCommand(cmd)) return []
       throw new Error(`unexpected invoke ${cmd}`)
     })
 
@@ -53,6 +62,26 @@ describe('Reports.vue', () => {
     expect(wrapper.vm.roky.some(r => r.Rok === 2023)).toBe(true)
   })
 
+  test('defaults rok to latest available data year when current year has no data', async () => {
+    invoke.mockImplementation(async cmd => {
+      if (cmd === 'get_roky') return [{ Rok: 2024 }]
+      if (cmd === 'get_sport_roky') return [{ Rok: 2025 }]
+      if (isReportCommand(cmd)) return []
+      throw new Error(`unexpected invoke ${cmd}`)
+    })
+
+    const wrapper = shallowMount(Reports, {
+      global: {
+        stubs: defaultStubs,
+        mocks: { $toast: toast }
+      }
+    })
+
+    await flushPromises()
+
+    expect(wrapper.vm.rok).toBe(2025)
+  })
+
   test('generates yearly doklady report', async () => {
     invoke.mockImplementation(async cmd => {
       if (cmd === 'get_roky') return [{ Rok: 2025 }]
@@ -63,6 +92,7 @@ describe('Reports.vue', () => {
           { ID: 2, Meno: 'Anna', Priezvisko: 'Kováčová', TotalPreplatene: 275, DokladyCount: 3 }
         ]
       }
+      if (isReportCommand(cmd)) return []
       throw new Error(`unexpected invoke ${cmd}`)
     })
 
@@ -96,6 +126,7 @@ describe('Reports.vue', () => {
           { ID: 1, Meno: 'Peter', Priezvisko: 'Horváth', TotalPreplatene: 100, DokladyCount: 1 }
         ]
       }
+      if (isReportCommand(cmd)) return []
       throw new Error(`unexpected invoke ${cmd}`)
     })
 
@@ -124,6 +155,7 @@ describe('Reports.vue', () => {
     invoke.mockImplementation(async cmd => {
       if (cmd === 'get_roky') return []
       if (cmd === 'get_sport_roky') return []
+      if (isReportCommand(cmd)) return []
       throw new Error(`unexpected invoke ${cmd}`)
     })
 
@@ -139,5 +171,38 @@ describe('Reports.vue', () => {
     wrapper.vm.back()
 
     expect(wrapper.emitted('switch')?.[0]).toEqual(['Zamestnanci'])
+  })
+
+  test('auto-generates monthly report when filters change', async () => {
+    invoke.mockImplementation(async cmd => {
+      if (cmd === 'get_roky') return [{ Rok: 2025 }]
+      if (cmd === 'get_sport_roky') return []
+      if (cmd === 'get_monthly_sport_report') {
+        return [
+          { ID: 1, Meno: 'Peter', Priezvisko: 'Horváth', TotalPreplatene: 100, DokladyCount: 1 }
+        ]
+      }
+      if (isReportCommand(cmd)) return []
+      throw new Error(`unexpected invoke ${cmd}`)
+    })
+
+    const wrapper = shallowMount(Reports, {
+      global: {
+        stubs: defaultStubs,
+        mocks: { $toast: toast }
+      }
+    })
+
+    await flushPromises()
+
+    wrapper.vm.docType = 'sport'
+    wrapper.vm.periodType = 'monthly'
+    wrapper.vm.rok = 2025
+    wrapper.vm.mesiac = 6
+
+    await flushPromises()
+
+    expect(invoke).toHaveBeenCalledWith('get_monthly_sport_report', { rok: 2025, mesiac: 6 })
+    expect(wrapper.vm.reportData).toHaveLength(1)
   })
 })

@@ -115,4 +115,13 @@ export default {
   height: 100vh;
   overflow: hidden;
 }
+
+@media print {
+  .app-container {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+}
 </style>

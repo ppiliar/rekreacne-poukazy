@@ -2,7 +2,7 @@
   <div class="page">
     <header class="page-header">
       <div class="controls">
-        <Button severity="primary" :label="'Späť'" @click="back">
+        <Button severity="secondary" :label="'Späť'" @click="back">
           <template #icon><ArrowLeftIcon class="icon" /></template>
         </Button>
         <Button :label="'Pridať doklad'" @click="add">

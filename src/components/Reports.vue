@@ -2,7 +2,7 @@
   <div class="page">
     <header class="page-header">
       <div class="controls">
-        <Button severity="primary" :label="'Späť'" @click="back">
+        <Button severity="secondary" :label="'Späť'" @click="back">
           <template #icon><ArrowLeftIcon class="icon" /></template>
         </Button>
       </div>
@@ -72,11 +72,6 @@
           </div>
         </div>
 
-        <div class="filter-actions">
-          <Button severity="primary" :label="'Generovať'" @click="generateReport" class="generate-btn">
-            <template #icon><BarChart3Icon class="icon" /></template>
-          </Button>
-        </div>
       </div>
 
       <div v-if="reportData.length" class="table">
@@ -126,14 +121,12 @@
             <td class="num">{{ formatDecimal(row.TotalPreplatene) }} €</td>
             <td class="num">{{ row.DokladyCount }}</td>
           </tr>
-        </tbody>
-        <tfoot>
-          <tr>
+          <tr class="print-total-row">
             <td colspan="2"><strong>Celkom</strong></td>
             <td class="num"><strong>{{ formatDecimal(totalPreplatene) }} €</strong></td>
             <td class="num"><strong>{{ reportData.length }}</strong></td>
           </tr>
-        </tfoot>
+        </tbody>
       </table>
     </section>
   </div>
@@ -143,8 +136,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import {
   ArrowLeft as ArrowLeftIcon,
-  Printer as PrinterIcon,
-  BarChart3 as BarChart3Icon
+  Printer as PrinterIcon
 } from 'lucide-vue-next'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
@@ -163,6 +155,22 @@ export default {
     DataTable,
     Column,
     Select
+  },
+  watch: {
+    docType() {
+      this.generateReport()
+    },
+    periodType() {
+      this.generateReport()
+    },
+    rok() {
+      this.generateReport()
+    },
+    mesiac() {
+      if (this.periodType === 'monthly') {
+        this.generateReport()
+      }
+    }
   },
   data() {
     return {
@@ -217,6 +225,7 @@ export default {
   },
   async mounted() {
     await this.loadRoky()
+    await this.generateReport()
   },
   methods: {
     formatDecimal,
@@ -227,16 +236,24 @@ export default {
           invoke('get_sport_roky')
         ])
 
+        const dataYears = new Set([
+          ...dokladyRoky.map(r => r.Rok),
+          ...sportRoky.map(r => r.Rok)
+        ])
+
         // Merge and dedupe years from both sources
         const allYears = new Set([
-          ...dokladyRoky.map(r => r.Rok),
-          ...sportRoky.map(r => r.Rok),
+          ...dataYears,
           new Date().getFullYear()
         ])
 
         this.roky = Array.from(allYears)
           .sort((a, b) => b - a)
           .map(rok => ({ Rok: rok }))
+
+        if (!dataYears.has(this.rok) && dataYears.size > 0) {
+          this.rok = Math.max(...Array.from(dataYears))
+        }
       } catch (error) {
         this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri načítaní rokov: ' + error, life: 4000 })
       }
@@ -253,7 +270,7 @@ export default {
           command = this.docType === 'doklady' ? 'get_monthly_doklady_report' : 'get_monthly_sport_report'
           params = { rok: this.rok, mesiac: this.mesiac }
         }
-
+        console.log(command, params)
         this.reportData = await invoke(command, params)
         this.reportGenerated = true
       } catch (error) {
@@ -362,17 +379,6 @@ export default {
   width: 100%;
 }
 
-.filter-actions {
-  margin-top: 24px;
-  padding-top: 20px;
-  border-top: 1px solid var(--app-border-color);
-}
-
-.generate-btn {
-  width: 100%;
-  justify-content: center;
-}
-
 /* Transition for month selector */
 .slide-fade-enter-active {
   transition: all 0.2s ease-out;
@@ -428,8 +434,17 @@ export default {
 }
 
 @media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
   .page {
+    display: block !important;
     height: auto;
+    min-height: 0;
+    overflow: visible !important;
   }
 
   .page-header,
@@ -439,9 +454,10 @@ export default {
 
   .print-only {
     display: block;
-    padding: 16mm;
+    padding: 0;
     color: #000;
     background: #fff;
+    overflow: visible !important;
   }
 
   .print-header {
@@ -463,6 +479,18 @@ export default {
     width: 100%;
     border-collapse: collapse;
     font-size: 10pt;
+    table-layout: fixed;
+    page-break-inside: auto;
+  }
+
+  .print-table thead {
+    display: table-header-group;
+  }
+
+  .print-table tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
+    page-break-after: auto;
   }
 
   .print-table th,
@@ -482,13 +510,13 @@ export default {
     font-variant-numeric: tabular-nums;
   }
 
-  .print-table tfoot td {
+  .print-total-row td {
     border-top: 2px solid #000;
   }
 
   @page {
     size: A4;
-    margin: 0;
+    margin: 12mm;
   }
 }
 </style>
