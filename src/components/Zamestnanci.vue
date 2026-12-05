@@ -9,7 +9,29 @@
         </Button>
       </div>
       <div class="controls-right">
-        <Button class="control-button" :label="'Reporty'" @click="reports">
+        <Button
+          class="control-button"
+          severity="secondary"
+          outlined
+          :label="'Záloha'"
+          aria-haspopup="true"
+          aria-controls="backup-menu"
+          :aria-expanded="backupMenuOpen"
+          @click="toggleBackupMenu"
+        >
+          <template #icon>
+            <DatabaseBackupIcon class="icon" />
+          </template>
+        </Button>
+        <Menu
+          id="backup-menu"
+          ref="backupMenu"
+          :model="backupMenuItems"
+          :popup="true"
+          @show="backupMenuOpen = true"
+          @hide="backupMenuOpen = false"
+        />
+        <Button class="control-button" severity="secondary" outlined :label="'Reporty'" @click="reports">
           <template #icon>
             <ChartBarIcon class="icon" />
           </template>
@@ -19,139 +41,229 @@
     </header>
 
     <main class="page-main">
+      <div class="list-toolbar">
+        <div class="title-group">
+          <h1 class="page-title">Zamestnanci</h1>
+          <span class="count-badge">{{ countLabel }}</span>
+        </div>
+        <div class="search-wrap">
+          <IconField class="search-field">
+            <InputIcon>
+              <SearchIcon class="search-icon" />
+            </InputIcon>
+            <InputText
+              v-model="search"
+              placeholder="Vyhľadať podľa mena alebo priezviska"
+              aria-label="Vyhľadať zamestnanca"
+              class="search-input"
+            />
+          </IconField>
+          <Button
+            v-if="search"
+            text
+            rounded
+            severity="secondary"
+            class="search-clear-btn"
+            aria-label="Vymazať vyhľadávanie"
+            v-tooltip.top="'Vymazať vyhľadávanie'"
+            @click="search = ''"
+          >
+            <template #icon><XIcon class="icon" /></template>
+          </Button>
+        </div>
+      </div>
+
       <div class="table">
         <DataTable
           :value="filteredZamestnanci"
           dataKey="ID"
-          sortField="Priezvisko"
-          :sortOrder="1"
+          :loading="loading"
+          :sortField="sortField"
+          :sortOrder="sortOrder"
           stripedRows
           showGridlines
+          @sort="onSort"
         >
-          <Column field="Meno" header="Meno" sortable style="width: 180px" />
-          <Column field="Priezvisko" header="Priezvisko" sortable style="width: 180px" />
-          <Column header="" style="width: 320px" bodyStyle="text-align:right">
-            <template #header>
-              <InputText v-model="search" placeholder="Vyhľadať" class="search-input" />
-            </template>
+          <Column field="Meno" header="Meno" sortable style="width: 220px" />
+          <Column field="Priezvisko" header="Priezvisko" sortable style="width: 220px" />
+          <Column header="Akcie" headerStyle="text-align:right" bodyStyle="text-align:right" style="width: 220px">
             <template #body="{ data }">
               <div class="row-actions">
-                <Button severity="primary" rounded text @click="doklady(data.ID)">
-                  <template #icon><FileTextIcon class="icon" /></template>
+                <Button
+                  severity="primary"
+                  rounded
+                  text
+                  aria-label="Rekreačné doklady"
+                  v-tooltip.top="'Rekreačné doklady'"
+                  @click="doklady(data.ID)"
+                >
+                  <template #icon><UmbrellaIcon class="icon" /></template>
                 </Button>
-                <Button severity="info" rounded text @click="sportDoklady(data.ID)">
+                <Button
+                  severity="info"
+                  rounded
+                  text
+                  aria-label="Športové doklady"
+                  v-tooltip.top="'Športové doklady'"
+                  @click="sportDoklady(data.ID)"
+                >
                   <template #icon><DumbbellIcon class="icon" /></template>
                 </Button>
-                <Button severity="warn" rounded text @click="edit(data.ID)">
+                <Button
+                  severity="warn"
+                  rounded
+                  text
+                  aria-label="Upraviť zamestnanca"
+                  v-tooltip.top="'Upraviť zamestnanca'"
+                  @click="edit(data.ID)"
+                >
                   <template #icon><PencilIcon class="icon" /></template>
                 </Button>
-                <Button severity="danger" rounded text @click="remove(data.ID)">
+                <Button
+                  severity="danger"
+                  rounded
+                  text
+                  aria-label="Odstrániť zamestnanca"
+                  v-tooltip.top="'Odstrániť zamestnanca'"
+                  @click="remove(data.ID)"
+                >
                   <template #icon><Trash2Icon class="icon" /></template>
                 </Button>
               </div>
             </template>
           </Column>
+
+          <template #empty>
+            <div class="empty-state">
+              <template v-if="search.trim()">
+                Pre výraz „{{ search.trim() }}“ sa nenašli žiadni zamestnanci.
+              </template>
+              <template v-else>
+                Zatiaľ nie sú evidovaní žiadni zamestnanci. Kliknite na „Pridať zamestnanca“.
+              </template>
+            </div>
+          </template>
         </DataTable>
       </div>
     </main>
-
-    <!-- Print / PDF layout (hidden on screen; visible only in print) -->
-    <section class="print-only" aria-hidden="true">
-      <div class="print-header">
-        <div class="print-title">Rekreačné poukazy – súhrnný report</div>
-        <div class="print-meta">
-          <div><strong>Rok:</strong> {{ reportYear }}</div>
-          <div><strong>Vytvorené:</strong> {{ reportCreatedAt }}</div>
-        </div>
-      </div>
-
-      <table class="print-table">
-        <thead>
-          <tr>
-            <th>Zamestnanec</th>
-            <th style="width: 18%">Cena zájazdov</th>
-            <th style="width: 18%">Preplatené</th>
-            <th style="width: 18%">Možné preplatiť</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in reportRows" :key="row.id">
-            <td>{{ row.name }}</td>
-            <td class="num">{{ row.totalSuma }} €</td>
-            <td class="num">{{ row.totalPreplatene }} €</td>
-            <td class="num">{{ row.remaining }} €</td>
-          </tr>
-        </tbody>
-        <tfoot>
-          <tr>
-            <th>SPOLU</th>
-            <th class="num">{{ reportTotals.totalSuma }} €</th>
-            <th class="num">{{ reportTotals.totalPreplatene }} €</th>
-            <th class="num">{{ reportTotals.remaining }} €</th>
-          </tr>
-        </tfoot>
-      </table>
-    </section>
   </div>
 </template>
 
-<script>
+<script lang="ts">
+import { defineComponent } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { open, save } from '@tauri-apps/plugin-dialog'
 import {
+  DatabaseBackup as DatabaseBackupIcon,
   Dumbbell as DumbbellIcon,
-  FileText as FileTextIcon,
   Pencil as PencilIcon,
   Plus as PlusIcon,
-  Printer as PrinterIcon,
+  Search as SearchIcon,
   Trash2 as Trash2Icon,
+  Umbrella as UmbrellaIcon,
+  X as XIcon,
   ChartBar as ChartBarIcon
 } from 'lucide-vue-next'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
-import DataTable from 'primevue/datatable'
+import DataTable, { type DataTableSortEvent } from 'primevue/datatable'
 import Column from 'primevue/column'
+import IconField from 'primevue/iconfield'
+import InputIcon from 'primevue/inputicon'
 import InputText from 'primevue/inputtext'
-import { formatDecimal, parseDecimal } from '../utils/numberFormat'
+import Menu from 'primevue/menu'
+import Tooltip from 'primevue/tooltip'
+import type { MenuItem } from 'primevue/menuitem'
+import type { UiState, Zamestnanec } from '../types/models'
+import { formatDate } from '../utils/dateFormat'
+import { normalizeForSearch, pluralizeSk } from '../utils/text'
 
-const MAX_PREPLATENIE = 275
-
-export default {
+export default defineComponent({
   name: 'Zamestnanci',
+  inject: {
+    uiState: { default: null }
+  },
   components: {
+    DatabaseBackupIcon,
     PlusIcon,
-    PrinterIcon,
-    FileTextIcon,
+    SearchIcon,
+    UmbrellaIcon,
     DumbbellIcon,
     PencilIcon,
     Trash2Icon,
+    XIcon,
     ChartBarIcon,
     ThemeToggle,
     Button,
     DataTable,
     Column,
-    InputText
+    IconField,
+    InputIcon,
+    InputText,
+    Menu
   },
-  data() {
+  directives: {
+    tooltip: Tooltip
+  },
+  data(): {
+    zamestnanci: Zamestnanec[]
+    search: string
+    sortField: string
+    sortOrder: number
+    loading: boolean
+    backupMenuOpen: boolean
+    backupMenuItems: MenuItem[]
+  } {
+    const state = (this as unknown as { uiState?: UiState | null }).uiState
     return {
       zamestnanci: [],
-      search: '',
-      reportYear: new Date().getFullYear(),
-      reportCreatedAt: '',
-      reportRows: [],
-      reportTotals: {
-        totalSuma: formatDecimal(0),
-        totalPreplatene: formatDecimal(0),
-        remaining: formatDecimal(0)
-      }
+      search: state?.zamestnanciSearch ?? '',
+      sortField: state?.zamestnanciSortField ?? 'Priezvisko',
+      sortOrder: state?.zamestnanciSortOrder ?? 1,
+      loading: false,
+      backupMenuOpen: false,
+      backupMenuItems: [
+        {
+          label: 'Exportovať zálohu',
+          command: () => {
+            void this.exportBackup()
+          }
+        },
+        {
+          label: 'Obnoviť zo zálohy',
+          command: () => {
+            void this.restoreBackup()
+          }
+        }
+      ]
     }
   },
   computed: {
-    filteredZamestnanci() {
-      return this.zamestnanci.filter(data =>
-        !this.search ||
-        data.Priezvisko.toLowerCase().includes(this.search.toLowerCase()) ||
-        data.Meno.toLowerCase().includes(this.search.toLowerCase())
-      )
+    filteredZamestnanci(): Zamestnanec[] {
+      const normalizedQuery = normalizeForSearch(this.search)
+      if (!normalizedQuery) return this.zamestnanci
+
+      const tokens = normalizedQuery.split(' ').filter(Boolean)
+      return this.zamestnanci.filter(data => {
+        const fullName = normalizeForSearch(`${data.Meno ?? ''} ${data.Priezvisko ?? ''}`)
+        return tokens.every(token => fullName.includes(token))
+      })
+    },
+    countLabel(): string {
+      const total = this.zamestnanci.length
+      const filtered = this.filteredZamestnanci.length
+      if (this.search.trim()) {
+        return `${filtered} z ${total}`
+      }
+      return `${total} ${pluralizeSk(total, 'zamestnanec', 'zamestnanci', 'zamestnancov')}`
+    }
+  },
+  watch: {
+    search(val: string) {
+      const state = (this as unknown as { uiState?: UiState | null }).uiState
+      if (state) {
+        state.zamestnanciSearch = val
+      }
     }
   },
   async mounted() {
@@ -159,11 +271,32 @@ export default {
   },
   methods: {
     async loadZamestnanci() {
+      this.loading = true
       try {
-        this.zamestnanci = await invoke('get_zamestnanci')
+        this.zamestnanci = await invoke<Zamestnanec[]>('get_zamestnanci')
       } catch (error) {
         this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri načítaní zamestnancov: ' + error, life: 4000 })
+      } finally {
+        this.loading = false
       }
+    },
+    onSort(event: DataTableSortEvent) {
+      const field = typeof event.sortField === 'string' ? event.sortField : 'Priezvisko'
+      const order = typeof event.sortOrder === 'number' ? event.sortOrder : 1
+      this.sortField = field
+      this.sortOrder = order
+      const state = (this as unknown as { uiState?: UiState | null }).uiState
+      if (state) {
+        state.zamestnanciSortField = field
+        state.zamestnanciSortOrder = order
+      }
+    },
+    setCurrentEmployee(id: number | string) {
+      const state = (this as unknown as { uiState?: UiState | null }).uiState
+      if (!state) return
+      const zamId = Number(id)
+      const found = this.zamestnanci.find(z => z.ID === zamId)
+      state.currentEmployee = found ? { ...found } : null
     },
     add() {
       this.$emit('switch', 'ZamestnanciAdd')
@@ -171,22 +304,30 @@ export default {
     reports() {
       this.$emit('switch', 'Reports')
     },
-    edit(id) {
+    edit(id: number | string) {
+      this.setCurrentEmployee(id)
       this.$emit('switch', 'ZamestnanciEdit', id)
     },
-    remove(id) {
-      const zam = this.zamestnanci.find(z => z.ID === id)
+    remove(id: number | string) {
+      const zamId = Number(id)
+      if (!Number.isInteger(zamId)) {
+        this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Neplatné ID zamestnanca', life: 4000 })
+        return
+      }
+
+      const zam = this.zamestnanci.find(z => z.ID === zamId)
       const name = zam ? `${zam.Meno} ${zam.Priezvisko}` : 'zamestnanca'
 
       this.$confirm.require({
         header: 'Potvrdenie',
-        message: `Naozaj odstrániť ${name}?`,
+        message: `Naozaj odstrániť ${name}? Odstránia sa aj všetky rekreačné a športové doklady tohto zamestnanca.`,
         acceptLabel: 'Áno',
         rejectLabel: 'Nie',
+        acceptClass: 'p-button-danger',
         rejectClass: 'p-button-secondary',
         accept: async () => {
           try {
-            await invoke('remove_zamestnanec', { id })
+            await invoke('remove_zamestnanec', { id: zamId })
             await this.loadZamestnanci()
             this.$toast.add({ severity: 'success', summary: 'OK', detail: 'Zamestnanec bol odstránený', life: 2500 })
           } catch (error) {
@@ -195,169 +336,158 @@ export default {
         }
       })
     },
-    doklady(id) {
+    doklady(id: number | string) {
+      this.setCurrentEmployee(id)
       this.$emit('switch', 'Doklady', id)
     },
-    sportDoklady(id) {
+    sportDoklady(id: number | string) {
+      this.setCurrentEmployee(id)
       this.$emit('switch', 'SportDoklady', id)
     },
-    async loadReportRows() {
-      const report = await invoke('get_zamestnanci_report', { rok: this.reportYear })
+    toggleBackupMenu(event: Event) {
+      ;(this.$refs.backupMenu as { toggle: (event: Event) => void } | undefined)?.toggle(event)
+    },
+    async exportBackup() {
+      try {
+        const today = formatDate(new Date()) || 'zaloha'
+        const destPath = await save({
+          title: 'Exportovať zálohu databázy',
+          defaultPath: `rekredb-zaloha-${today}.db`,
+          filters: [{ name: 'SQLite databáza', extensions: ['db'] }]
+        })
+        if (!destPath) return
 
-      const rows = report.map(r => {
-        const totalSumaNumber = parseDecimal(r.TotalSuma)
-        const totalPreplateneNumber = parseDecimal(r.TotalPreplatene)
-        const remainingNumber = Math.max(0, MAX_PREPLATENIE - totalPreplateneNumber)
-
-        return {
-          id: r.ID,
-          name: `${r.Meno} ${r.Priezvisko}`,
-          totalSuma: formatDecimal(totalSumaNumber),
-          totalPreplatene: formatDecimal(totalPreplateneNumber),
-          remaining: formatDecimal(remainingNumber)
-        }
-      })
-
-      rows.sort((a, b) => a.name.localeCompare(b.name, 'sk-SK'))
-      this.reportRows = rows
-
-      const totalSumaNumber = rows.reduce((sum, r) => sum + parseDecimal(r.totalSuma), 0)
-      const totalPreplateneNumber = rows.reduce((sum, r) => sum + parseDecimal(r.totalPreplatene), 0)
-      const remainingNumber = rows.reduce((sum, r) => sum + parseDecimal(r.remaining), 0)
-
-      this.reportTotals = {
-        totalSuma: formatDecimal(totalSumaNumber),
-        totalPreplatene: formatDecimal(totalPreplateneNumber),
-        remaining: formatDecimal(remainingNumber)
+        await invoke('export_backup', { destPath })
+        this.$toast.add({
+          severity: 'success',
+          summary: 'OK',
+          detail: 'Záloha databázy bola exportovaná',
+          life: 3000
+        })
+      } catch (error) {
+        this.$toast.add({
+          severity: 'error',
+          summary: 'Chyba',
+          detail: 'Chyba pri exporte zálohy: ' + error,
+          life: 4000
+        })
       }
     },
+    async restoreBackup() {
+      try {
+        const selected = await open({
+          title: 'Vybrať zálohu databázy na obnovu',
+          multiple: false,
+          directory: false,
+          filters: [{ name: 'SQLite databáza', extensions: ['db'] }]
+        })
+        if (!selected || Array.isArray(selected)) return
+
+        const sourcePath = selected
+        this.$confirm.require({
+          header: 'Potvrdenie obnovy databázy',
+          message:
+            'Obnovením zálohy sa prepíšu aktuálne dáta (pred obnovou sa vytvorí bezpečnostná záloha). Naozaj pokračovať?',
+          acceptLabel: 'Obnoviť',
+          rejectLabel: 'Zrušiť',
+          acceptClass: 'p-button-danger',
+          rejectClass: 'p-button-secondary',
+          accept: async () => {
+            try {
+              await invoke('restore_backup', { sourcePath })
+              await this.loadZamestnanci()
+              this.$toast.add({
+                severity: 'success',
+                summary: 'OK',
+                detail: 'Databáza bola obnovená zo zálohy',
+                life: 3500
+              })
+            } catch (error) {
+              this.$toast.add({
+                severity: 'error',
+                summary: 'Chyba',
+                detail: 'Chyba pri obnove databázy: ' + error,
+                life: 4000
+              })
+            }
+          }
+        })
+      } catch (error) {
+        this.$toast.add({
+          severity: 'error',
+          summary: 'Chyba',
+          detail: 'Chyba pri výbere zálohy: ' + error,
+          life: 4000
+        })
+      }
+    }
   }
-}
+})
 </script>
 
 <style scoped>
-.page {
-  width: 100%;
-  height: 100vh;
+.list-toolbar {
   display: flex;
-  flex-direction: column;
-}
-
-.table {
-  border-radius: 4px;
-  overflow: hidden;
-  border: 1px solid var(--app-border-color);
-}
-
-.page-header {
-  background: var(--app-card-bg);
-  color: var(--app-card-color);
-  border-bottom: 1px solid var(--app-border-color);
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  padding: 0 20px;
-  min-height: 60px;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
 }
 
-.control-button {
-  min-height: 2.5rem;
-}
-
-.controls {
-  height: 100%;
+.title-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
-.controls-right {
-  height: 100%;
+.count-badge {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--p-text-muted-color);
+  padding: 2px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--app-border-color);
+  background: var(--app-card-bg);
+}
+
+.search-wrap {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
+  min-width: 280px;
+  flex: 0 1 360px;
 }
 
-.page-main {
+.search-field {
   flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 20px;
 }
 
-.row-actions {
-  display: inline-flex;
-  justify-content: flex-end;
-  gap: 8px;
+.search-icon {
+  width: 15px;
+  height: 15px;
 }
 
 .search-input {
   width: 100%;
 }
 
-.icon {
-  width: 18px;
-  height: 18px;
+.table {
+  padding: 20px;
+  background: var(--app-card-bg);
+  border-radius: var(--app-radius);
+  overflow-x: auto;
+  border: 1px solid var(--app-border-color);
 }
 
-.print-only {
-  display: none;
+.control-button {
+  min-height: 2.5rem;
 }
 
-@media print {
-  .page-header,
-  .page-main {
-    display: none !important;
-  }
-
-  .print-only {
-    display: block;
-    padding: 16mm;
-    color: #000;
-    background: #fff;
-  }
-
-  .print-header {
-    margin-bottom: 10mm;
-  }
-
-  .print-title {
-    font-size: 18pt;
-    font-weight: 700;
-    margin-bottom: 4mm;
-  }
-
-  .print-meta {
-    font-size: 10pt;
-    line-height: 1.35;
-  }
-
-  .print-table {
+@media (max-width: 640px) {
+  .search-wrap {
     width: 100%;
-    border-collapse: collapse;
-    font-size: 10pt;
-  }
-
-  .print-table th,
-  .print-table td {
-    border: 1px solid #000;
-    padding: 2.5mm 2.5mm;
-    vertical-align: top;
-  }
-
-  .print-table thead th {
-    font-weight: 700;
-  }
-
-  .print-table td.num {
-    text-align: right;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-
-  @page {
-    size: A4;
-    margin: 0;
+    flex: 1 1 100%;
   }
 }
 </style>

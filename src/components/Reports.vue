@@ -2,12 +2,12 @@
   <div class="page">
     <header class="page-header">
       <div class="controls">
-        <Button severity="secondary" :label="'Späť'" @click="back">
+        <Button severity="secondary" outlined :label="'Späť'" @click="back">
           <template #icon><ArrowLeftIcon class="icon" /></template>
         </Button>
       </div>
       <div class="controls-right">
-        <Button :label="'Tlačiť'" @click="printPdf" :disabled="!reportData.length">
+        <Button severity="secondary" outlined :label="'Tlačiť'" @click="printPdf" :disabled="!reportData.length">
           <template #icon><PrinterIcon class="icon" /></template>
         </Button>
         <ThemeToggle />
@@ -16,12 +16,13 @@
 
     <main class="page-main">
       <div class="filters-container">
-        <h2 class="form-title">Reporty</h2>
-        
+        <h1 class="form-title">Reporty</h1>
+
         <div class="filter-section">
           <div class="filter-row">
-            <label class="filter-label">Typ dokumentu</label>
+            <label class="filter-label" for="report-doc-type">Typ dokumentu</label>
             <Select
+              inputId="report-doc-type"
               v-model="docType"
               :options="docTypeOptions"
               optionLabel="label"
@@ -34,10 +35,11 @@
         <div class="filter-divider"></div>
 
         <div class="filter-section">
-          <div class="period-grid">
+          <div class="period-grid" :class="{ 'period-grid--monthly': periodType === 'monthly' }">
             <div class="filter-row">
-              <label class="filter-label">Obdobie</label>
+              <label class="filter-label" for="report-period-type">Obdobie</label>
               <Select
+                inputId="report-period-type"
                 v-model="periodType"
                 :options="periodTypeOptions"
                 optionLabel="label"
@@ -47,8 +49,9 @@
             </div>
 
             <div class="filter-row">
-              <label class="filter-label">Rok</label>
+              <label class="filter-label" for="report-rok">Rok</label>
               <Select
+                inputId="report-rok"
                 v-model="rok"
                 :options="roky"
                 optionLabel="Rok"
@@ -59,8 +62,9 @@
 
             <Transition name="slide-fade">
               <div v-if="periodType === 'monthly'" class="filter-row">
-                <label class="filter-label">Mesiac</label>
+                <label class="filter-label" for="report-mesiac">Mesiac</label>
                 <Select
+                  inputId="report-mesiac"
                   v-model="mesiac"
                   :options="mesiace"
                   optionLabel="label"
@@ -71,22 +75,41 @@
             </Transition>
           </div>
         </div>
-
       </div>
 
-      <div v-if="reportData.length" class="table">
-        <DataTable :value="reportData" dataKey="ID" stripedRows showGridlines>
-          <Column field="Priezvisko" header="Priezvisko" sortable style="width: 180px" />
-          <Column field="Meno" header="Meno" sortable style="width: 180px" />
-          <Column field="TotalPreplatene" header="Preplatené" style="width: 140px">
-            <template #body="{ data }">{{ formatDecimal(data.TotalPreplatene) }} €</template>
+      <div v-if="reportData.length || loading" class="table">
+        <DataTable :value="reportData" dataKey="ID" :loading="loading" scrollable stripedRows showGridlines>
+          <Column field="Priezvisko" header="Priezvisko" sortable style="min-width: 180px" />
+          <Column field="Meno" header="Meno" sortable style="min-width: 180px" />
+          <Column
+            field="TotalPreplatene"
+            header="Preplatené"
+            sortable
+            style="min-width: 140px"
+            headerStyle="text-align: right"
+            bodyStyle="text-align: right"
+          >
+            <template #body="{ data }">
+              <span class="table-num">{{ formatDecimal(data.TotalPreplatene) }} €</span>
+            </template>
           </Column>
-          <Column field="DokladyCount" header="Počet dokladov" style="width: 140px" />
+          <Column
+            field="DokladyCount"
+            header="Počet dokladov"
+            sortable
+            style="min-width: 150px"
+            headerStyle="text-align: right"
+            bodyStyle="text-align: right"
+          >
+            <template #body="{ data }">
+              <span class="table-num">{{ data.DokladyCount }}</span>
+            </template>
+          </Column>
         </DataTable>
 
-        <div class="totals-row">
+        <div v-if="reportData.length" class="totals-row">
           <strong>Celkom: {{ formatDecimal(totalPreplatene) }} €</strong>
-          <span class="total-count">({{ reportData.length }} zamestnancov)</span>
+          <span class="total-count">({{ totalsSummary }})</span>
         </div>
       </div>
 
@@ -124,7 +147,7 @@
           <tr class="print-total-row">
             <td colspan="2"><strong>Celkom</strong></td>
             <td class="num"><strong>{{ formatDecimal(totalPreplatene) }} €</strong></td>
-            <td class="num"><strong>{{ reportData.length }}</strong></td>
+            <td class="num"><strong>{{ totalDokladyCount }}</strong></td>
           </tr>
         </tbody>
       </table>
@@ -132,7 +155,8 @@
   </div>
 </template>
 
-<script>
+<script lang="ts">
+import { defineComponent } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import {
   ArrowLeft as ArrowLeftIcon,
@@ -144,8 +168,14 @@ import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
 import Select from 'primevue/select'
 import { formatDecimal } from '../utils/numberFormat'
+import { fromCents, toCents } from '../utils/money'
+import { pluralizeSk } from '../utils/text'
+import type { ReportRow, Rok } from '../types/models'
 
-export default {
+type ReportDocType = 'doklady' | 'sport'
+type ReportPeriodType = 'yearly' | 'monthly'
+
+export default defineComponent({
   name: 'Reports',
   components: {
     ArrowLeftIcon,
@@ -158,22 +188,46 @@ export default {
   },
   watch: {
     docType() {
-      this.generateReport()
+      if (!this.isInitializing) {
+        this.generateReport()
+      }
     },
     periodType() {
-      this.generateReport()
+      if (!this.isInitializing) {
+        this.generateReport()
+      }
     },
     rok() {
-      this.generateReport()
+      if (!this.isInitializing) {
+        this.generateReport()
+      }
     },
     mesiac() {
-      if (this.periodType === 'monthly') {
+      if (!this.isInitializing && this.periodType === 'monthly') {
         this.generateReport()
       }
     }
   },
-  data() {
+  data(): {
+    isInitializing: boolean
+    loading: boolean
+    reportRequestId: number
+    docType: ReportDocType
+    docTypeOptions: Array<{ label: string; value: ReportDocType }>
+    periodType: ReportPeriodType
+    periodTypeOptions: Array<{ label: string; value: ReportPeriodType }>
+    rok: number
+    roky: Rok[]
+    mesiac: number
+    mesiace: Array<{ label: string; value: number }>
+    reportData: ReportRow[]
+    reportGenerated: boolean
+    printCreatedAt: string
+  } {
     return {
+      isInitializing: true,
+      loading: false,
+      reportRequestId: 0,
       docType: 'doklady',
       docTypeOptions: [
         { label: 'Rekreačné doklady', value: 'doklady' },
@@ -207,15 +261,26 @@ export default {
     }
   },
   computed: {
-    totalPreplatene() {
-      return this.reportData.reduce((sum, row) => sum + row.TotalPreplatene, 0)
+    totalPreplatene(): number {
+      const totalCents = this.reportData.reduce((sum, row) => sum + toCents(row.TotalPreplatene), 0)
+      return fromCents(totalCents)
     },
-    printTitle() {
+    totalDokladyCount(): number {
+      return this.reportData.reduce((sum, row) => sum + (Number(row.DokladyCount) || 0), 0)
+    },
+    totalsSummary(): string {
+      const empCount = this.reportData.length
+      const docCount = this.totalDokladyCount
+      const empWord = pluralizeSk(empCount, 'zamestnanec', 'zamestnanci', 'zamestnancov')
+      const docWord = pluralizeSk(docCount, 'doklad', 'doklady', 'dokladov')
+      return `${empCount} ${empWord}, ${docCount} ${docWord}`
+    },
+    printTitle(): string {
       const docLabel = this.docType === 'doklady' ? 'Rekreačné doklady' : 'Športové doklady'
       const periodLabel = this.periodType === 'yearly' ? 'Ročný report' : 'Mesačný report'
       return `${periodLabel} – ${docLabel}`
     },
-    printPeriod() {
+    printPeriod(): string {
       if (this.periodType === 'yearly') {
         return `Rok ${this.rok}`
       }
@@ -224,7 +289,11 @@ export default {
     }
   },
   async mounted() {
-    await this.loadRoky()
+    try {
+      await this.loadRoky()
+    } finally {
+      this.isInitializing = false
+    }
     await this.generateReport()
   },
   methods: {
@@ -232,17 +301,17 @@ export default {
     async loadRoky() {
       try {
         const [dokladyRoky, sportRoky] = await Promise.all([
-          invoke('get_roky'),
-          invoke('get_sport_roky')
+          invoke<Rok[]>('get_roky'),
+          invoke<Rok[]>('get_sport_roky')
         ])
 
-        const dataYears = new Set([
+        const dataYears = new Set<number>([
           ...dokladyRoky.map(r => r.Rok),
           ...sportRoky.map(r => r.Rok)
         ])
 
         // Merge and dedupe years from both sources
-        const allYears = new Set([
+        const allYears = new Set<number>([
           ...dataYears,
           new Date().getFullYear()
         ])
@@ -259,9 +328,11 @@ export default {
       }
     },
     async generateReport() {
+      const requestId = ++this.reportRequestId
+      this.loading = true
       try {
-        let command
-        let params
+        let command: string
+        let params: Record<string, unknown>
 
         if (this.periodType === 'yearly') {
           command = this.docType === 'doklady' ? 'get_yearly_doklady_report' : 'get_yearly_sport_report'
@@ -270,11 +341,18 @@ export default {
           command = this.docType === 'doklady' ? 'get_monthly_doklady_report' : 'get_monthly_sport_report'
           params = { rok: this.rok, mesiac: this.mesiac }
         }
-        console.log(command, params)
-        this.reportData = await invoke(command, params)
+        const rows = await invoke<ReportRow[]>(command, params)
+        if (requestId !== this.reportRequestId) return
+
+        this.reportData = rows
         this.reportGenerated = true
       } catch (error) {
+        if (requestId !== this.reportRequestId) return
         this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri generovaní reportu: ' + error, life: 4000 })
+      } finally {
+        if (requestId === this.reportRequestId) {
+          this.loading = false
+        }
       }
     },
     printPdf() {
@@ -294,57 +372,17 @@ export default {
       this.$emit('switch', 'Zamestnanci')
     }
   }
-}
+})
 </script>
 
 <style scoped>
-.page {
-  width: 100%;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
-.page-header {
-  background: var(--app-card-bg);
-  color: var(--app-card-color);
-  border-bottom: 1px solid var(--app-border-color);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0 20px;
-  min-height: 60px;
-}
-
-.controls {
-  display: flex;
-  gap: 10px;
-}
-
-.controls-right {
-  display: flex;
-  gap: 10px;
-}
-
-.page-main {
-  overflow-y: auto;
-  padding: 20px;
-}
-
 .filters-container {
   max-width: 600px;
   margin: 0 auto 20px;
   padding: 30px;
   background: var(--app-card-bg);
-  border-radius: 8px;
+  border-radius: var(--app-radius);
   border: 1px solid var(--app-border-color);
-}
-
-.form-title {
-  margin: 0 0 24px 0;
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--app-card-color);
 }
 
 .filter-section {
@@ -359,8 +397,12 @@ export default {
 
 .period-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 16px;
+}
+
+.period-grid--monthly {
+  grid-template-columns: repeat(3, 1fr);
 }
 
 .filter-row {
@@ -398,7 +440,8 @@ export default {
   padding: 20px;
   background: var(--app-card-bg);
   border: 1px solid var(--app-border-color);
-  border-radius: 4px;
+  border-radius: var(--app-radius);
+  overflow-x: auto;
 }
 
 .totals-row {
@@ -406,10 +449,11 @@ export default {
   padding: 12px;
   background: var(--p-content-hover-background);
   border: 1px solid var(--app-border-color);
-  border-radius: 4px;
+  border-radius: var(--app-radius);
   display: flex;
   gap: 12px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .total-count {
@@ -424,22 +468,18 @@ export default {
   font-size: 16px;
 }
 
-.icon {
-  width: 18px;
-  height: 18px;
-}
-
 .print-only {
   display: none;
 }
 
-@media print {
-  html,
-  body {
-    height: auto !important;
-    overflow: visible !important;
+@media (max-width: 640px) {
+  .period-grid,
+  .period-grid--monthly {
+    grid-template-columns: 1fr;
   }
+}
 
+@media print {
   .page {
     display: block !important;
     height: auto;
@@ -483,16 +523,6 @@ export default {
     page-break-inside: auto;
   }
 
-  .print-table thead {
-    display: table-header-group;
-  }
-
-  .print-table tr {
-    page-break-inside: avoid;
-    break-inside: avoid;
-    page-break-after: auto;
-  }
-
   .print-table th,
   .print-table td {
     border: 1px solid #000;
@@ -512,11 +542,6 @@ export default {
 
   .print-total-row td {
     border-top: 2px solid #000;
-  }
-
-  @page {
-    size: A4;
-    margin: 12mm;
   }
 }
 </style>

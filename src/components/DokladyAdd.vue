@@ -2,7 +2,9 @@
   <div class="page">
     <header class="page-header">
       <div class="controls">
-        <Button severity="secondary" @click="back">Späť</Button>
+        <Button severity="secondary" outlined :label="'Späť'" @click="back()">
+          <template #icon><ArrowLeftIcon class="icon" /></template>
+        </Button>
       </div>
       <div class="controls-right">
         <ThemeToggle />
@@ -11,54 +13,90 @@
 
     <main class="page-main">
       <div class="form-container">
-        <h2 class="form-title">Pridať doklad</h2>
-        <form @submit.prevent="submit" class="form">
+        <h1 class="form-title">Pridať doklad</h1>
+        <p v-if="employeeName" class="form-subtitle">
+          Zamestnanec: <strong>{{ employeeName }}</strong>
+        </p>
+
+        <form @submit.prevent="submit" class="form" novalidate>
           <div class="form-row">
-            <label class="form-label" for="suma">Suma</label>
-            <InputNumber
-              id="suma"
-              v-model="form.suma"
-              locale="sk-SK"
-              :useGrouping="false"
-              :minFractionDigits="2"
-              :maxFractionDigits="2"
-              :min="0"
-              class="form-field"
-            />
+            <label class="form-label" for="suma-input">
+              Suma<span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <div class="field-group">
+              <InputGroup class="form-field">
+                <InputNumber
+                  id="suma"
+                  inputId="suma-input"
+                  v-model="form.suma"
+                  locale="sk-SK"
+                  :useGrouping="false"
+                  :minFractionDigits="2"
+                  :maxFractionDigits="2"
+                  :min="0"
+                  :invalid="Boolean(errors.suma)"
+                  @update:modelValue="errors.suma = ''"
+                />
+                <InputGroupAddon>€</InputGroupAddon>
+              </InputGroup>
+              <small v-if="errors.suma" class="field-error">{{ errors.suma }}</small>
+            </div>
           </div>
 
           <div class="form-row">
-            <label class="form-label" for="preplatene">Možné preplatiť</label>
-            <InputNumber
-              id="preplatene"
-              v-model="form.preplatene"
-              locale="sk-SK"
-              :useGrouping="false"
-              :minFractionDigits="2"
-              :maxFractionDigits="2"
-              :min="0"
-              class="form-field"
-              readonly
-            />
+            <label class="form-label" for="preplatene-input">Preplatené (55 %)</label>
+            <div class="field-group">
+              <InputGroup class="form-field">
+                <InputNumber
+                  id="preplatene"
+                  inputId="preplatene-input"
+                  v-model="form.preplatene"
+                  locale="sk-SK"
+                  :useGrouping="false"
+                  :minFractionDigits="2"
+                  :maxFractionDigits="2"
+                  :min="0"
+                  class="readonly-field"
+                  readonly
+                />
+                <InputGroupAddon>€</InputGroupAddon>
+              </InputGroup>
+              <small class="field-hint">
+                Zostávajúci ročný limit za rok {{ form.rok || '-' }}: {{ remainingLimitFormatted }} € z
+                {{ maxPreplatenieFormatted }} €
+              </small>
+            </div>
           </div>
 
           <div class="form-row">
-            <label class="form-label" for="datum">Dátum</label>
-            <DatePicker
-              id="datum"
-              v-model="form.datum"
-              class="form-field"
-              dateFormat="yy-mm-dd"
-              showIcon
-              :manualInput="false"
-              appendTo="body"
-            />
+            <label class="form-label" for="datum-input">Dátum</label>
+            <div class="field-group">
+              <DatePicker
+                id="datum"
+                inputId="datum-input"
+                v-model="form.datum"
+                class="form-field"
+                dateFormat="dd.mm.yy"
+                placeholder="dd.mm.rrrr"
+                showIcon
+                showClear
+                showButtonBar
+                appendTo="body"
+                :invalid="Boolean(errors.datum)"
+                @update:modelValue="errors.datum = ''"
+              />
+              <small v-if="errors.datum" class="field-error">{{ errors.datum }}</small>
+              <small v-else-if="dateYearMismatch" class="field-hint field-hint--warn">
+                Rok v dátume ({{ datumYear }}) sa líši od vybraného roka dokladu ({{ form.rok }}).
+              </small>
+            </div>
           </div>
 
           <div class="form-row">
-            <label class="form-label" for="schvalene">Schválené</label>
+            <label class="form-label" for="schvalene-input">Stav</label>
             <Select
               id="schvalene"
+              inputId="schvalene-input"
               v-model="form.schvalene"
               :options="schvaleneOptions"
               class="form-field"
@@ -71,13 +109,28 @@
           </div>
 
           <div class="form-row">
-            <label class="form-label" for="rok">Rok</label>
-            <InputNumber id="rok" v-model="form.rok" :useGrouping="false" class="form-field" />
+            <label class="form-label" for="rok-input">
+              Rok<span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <div class="field-group">
+              <InputNumber
+                id="rok"
+                inputId="rok-input"
+                v-model="form.rok"
+                :useGrouping="false"
+                :min="1900"
+                :max="2100"
+                class="form-field"
+                :invalid="Boolean(errors.rok)"
+                @update:modelValue="errors.rok = ''"
+              />
+              <small v-if="errors.rok" class="field-error">{{ errors.rok }}</small>
+            </div>
           </div>
 
           <div class="form-actions">
-            <Button type="submit" severity="primary">Pridať</Button>
-            <Button type="button" severity="secondary" @click="back">Zrušiť</Button>
+            <Button type="button" severity="secondary" outlined @click="back()">Zrušiť</Button>
+            <Button type="submit" severity="primary" :disabled="submitting" :loading="submitting">Pridať</Button>
           </div>
         </form>
       </div>
@@ -85,192 +138,235 @@
   </div>
 </template>
 
-<script>
+<script lang="ts">
+import { defineComponent, type PropType } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { parseDecimal } from '../utils/numberFormat'
-import { formatDate } from '../utils/dateFormat'
+import { ArrowLeft as ArrowLeftIcon } from 'lucide-vue-next'
+import { formatDecimal, parseDecimal } from '../utils/numberFormat'
+import { formatDate, parseDate } from '../utils/dateFormat'
+import { MAX_PREPLATENIE, MAX_PREPLATENIE_CENTS, computePreplatene, fromCents, toCents } from '../utils/money'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
 import DatePicker from 'primevue/datepicker'
 import Select from 'primevue/select'
+import InputGroup from 'primevue/inputgroup'
+import InputGroupAddon from 'primevue/inputgroupaddon'
 import InputNumber from 'primevue/inputnumber'
 import Textarea from 'primevue/textarea'
+import type { ApprovalStatus, Doklad, UiState } from '../types/models'
 
-const MAX_PREPLATENIE = 275
-const PREPLATENIE_RATE = 0.55
-
-export default {
+export default defineComponent({
   name: 'DokladyAdd',
-  props: ['compData'],
-  components: { ThemeToggle, Button, DatePicker, Select, InputNumber, Textarea },
-  data() {
+  inject: {
+    uiState: { default: null }
+  },
+  props: {
+    compData: {
+      type: [Number, String] as PropType<number | string>,
+      required: false
+    }
+  },
+  components: {
+    ArrowLeftIcon,
+    ThemeToggle,
+    Button,
+    DatePicker,
+    Select,
+    InputGroup,
+    InputGroupAddon,
+    InputNumber,
+    Textarea
+  },
+  data(): {
+    schvaleneOptions: ApprovalStatus[]
+    existingPreplateneSum: number
+    existingLoadRequestId: number
+    submitting: boolean
+    initialSnapshot: string
+    errors: {
+      suma: string
+      datum: string
+      rok: string
+    }
+    form: {
+      suma: number | null
+      preplatene: number
+      datum: Date | null
+      schvalene: ApprovalStatus
+      poznamka: string
+      rok: number | null
+    }
+  } {
+    const state = (this as unknown as { uiState?: UiState | null }).uiState
+    const savedRok = state?.selectedRokByScope?.[`doklady:${this.compData}`]
     return {
       schvaleneOptions: ['Schválené', 'Čakajúce', 'Zamietnuté'],
       existingPreplateneSum: 0,
+      existingLoadRequestId: 0,
+      submitting: false,
+      initialSnapshot: '',
+      errors: {
+        suma: '',
+        datum: '',
+        rok: ''
+      },
       form: {
         suma: null,
         preplatene: 0,
         datum: null,
         schvalene: 'Čakajúce',
         poznamka: '',
-        rok: new Date().getFullYear()
+        rok: savedRok ?? new Date().getFullYear()
       }
     }
   },
   computed: {
-    preplateneAuto() {
-      if (this.form.schvalene === 'Zamietnuté') return 0
-
-      const suma = parseDecimal(this.form.suma)
-      if (!suma || suma <= 0) return 0
-
-      const requested = this.round2(suma * PREPLATENIE_RATE)
-      const remaining = this.round2(Math.max(0, MAX_PREPLATENIE - parseDecimal(this.existingPreplateneSum)))
-      return this.round2(Math.min(requested, remaining))
+    employeeName(): string {
+      const state = (this as unknown as { uiState?: UiState | null }).uiState
+      const emp = state?.currentEmployee
+      if (!emp || emp.ID !== Number(this.compData)) return ''
+      return `${emp.Meno} ${emp.Priezvisko}`.trim()
+    },
+    preplateneAuto(): number {
+      return computePreplatene(this.form.suma, this.existingPreplateneSum, this.form.schvalene)
+    },
+    remainingLimitFormatted(): string {
+      const remainingCents = Math.max(0, MAX_PREPLATENIE_CENTS - toCents(this.existingPreplateneSum))
+      return formatDecimal(fromCents(remainingCents))
+    },
+    maxPreplatenieFormatted(): string {
+      return formatDecimal(MAX_PREPLATENIE)
+    },
+    datumYear(): number | null {
+      const parsed = parseDate(this.form.datum)
+      return parsed ? parsed.getFullYear() : null
+    },
+    dateYearMismatch(): boolean {
+      const rok = Number(this.form.rok)
+      return Boolean(this.datumYear && Number.isInteger(rok) && rok >= 1900 && rok <= 2100 && this.datumYear !== rok)
+    },
+    currentSnapshot(): string {
+      return JSON.stringify({
+        suma: this.form.suma,
+        datum: formatDate(this.form.datum) ?? String(this.form.datum ?? ''),
+        schvalene: this.form.schvalene,
+        poznamka: this.form.poznamka,
+        rok: this.form.rok
+      })
+    },
+    isDirty(): boolean {
+      return Boolean(this.initialSnapshot) && this.currentSnapshot !== this.initialSnapshot
     }
   },
   watch: {
-    'form.rok': {
-      handler() {
-        this.loadExistingDoklady()
-      },
-      immediate: true
+    'form.rok'() {
+      this.loadExistingDoklady()
     },
     preplateneAuto: {
-      handler(value) {
+      handler(value: number) {
         this.form.preplatene = value
       },
       immediate: true
     }
   },
   async mounted() {
+    this.initialSnapshot = this.currentSnapshot
     await this.loadExistingDoklady()
   },
   methods: {
-    round2(value) {
-      return Number(Math.round(Number(value) + 'e' + 2) + 'e-' + 2)
+    focusField(id: string) {
+      this.$nextTick(() => {
+        document.getElementById(id)?.focus()
+      })
     },
     async loadExistingDoklady() {
-      try {
-        const doklady = await invoke('get_doklady', { zamId: this.compData, rok: this.form.rok })
-        this.existingPreplateneSum = doklady.reduce((sum, doc) => sum + parseDecimal(doc.Preplatene), 0)
-      } catch (error) {
-        // Keep best-effort UX; if loading fails we default to 0 so the form stays usable.
+      const rok = Number(this.form.rok)
+      if (!Number.isInteger(rok) || rok < 1900 || rok > 2100) {
         this.existingPreplateneSum = 0
-      }
-    },
-    async submit() {
-      if (!this.form.suma || this.form.suma <= 0) {
-        this.$toast.add({ severity: 'warn', summary: 'Upozornenie', detail: 'Zadajte platnú sumu', life: 3000 })
         return
       }
 
+      const requestId = ++this.existingLoadRequestId
+      try {
+        const doklady = await invoke<Doklad[]>('get_doklady', { zamId: this.compData, rok })
+        if (requestId !== this.existingLoadRequestId) return
+
+        const approvedCents = doklady
+          .filter(d => d.Schvalene === 'Schválené')
+          .reduce((sum, doc) => sum + toCents(doc.Preplatene), 0)
+        this.existingPreplateneSum = fromCents(approvedCents)
+      } catch (error) {
+        if (requestId !== this.existingLoadRequestId) return
+        this.existingPreplateneSum = 0
+        this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri načítaní existujúcich dokladov: ' + error, life: 4000 })
+      }
+    },
+    async submit() {
+      if (this.submitting) return
+
+      this.errors.suma = ''
+      this.errors.datum = ''
+      this.errors.rok = ''
+
+      const suma = parseDecimal(this.form.suma)
+      if (!suma || suma <= 0) {
+        this.errors.suma = 'Zadajte platnú sumu väčšiu ako 0'
+        this.$toast.add({ severity: 'warn', summary: 'Upozornenie', detail: 'Zadajte platnú sumu', life: 3000 })
+        this.focusField('suma-input')
+        return
+      }
+
+      const rawDatum = this.form.datum as unknown
+      if (rawDatum !== null && rawDatum !== undefined && rawDatum !== '' && rawDatum !== '-' && !formatDate(this.form.datum)) {
+        this.errors.datum = 'Zadajte platný dátum (dd.mm.rrrr)'
+        this.$toast.add({ severity: 'warn', summary: 'Upozornenie', detail: 'Zadajte platný dátum', life: 3000 })
+        this.focusField('datum-input')
+        return
+      }
+
+      const rok = Number(this.form.rok)
+      if (!Number.isInteger(rok) || rok < 1900 || rok > 2100) {
+        this.errors.rok = 'Zadajte platný rok (1900 – 2100)'
+        this.$toast.add({ severity: 'warn', summary: 'Upozornenie', detail: 'Zadajte platný rok (1900 – 2100)', life: 3000 })
+        this.focusField('rok-input')
+        return
+      }
+
+      this.submitting = true
       try {
         await invoke('add_doklad', {
-          suma: this.form.suma,
-          preplatene: this.form.preplatene,
+          suma,
           datum: formatDate(this.form.datum) || '-',
           schvalene: this.form.schvalene,
           poznamka: this.form.poznamka,
-          rok: this.form.rok,
+          rok,
           zamId: this.compData
         })
         this.$toast.add({ severity: 'success', summary: 'OK', detail: 'Doklad bol pridaný', life: 2500 })
-        this.back()
+        this.back(true)
       } catch (error) {
         this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri pridávaní: ' + error, life: 4000 })
+      } finally {
+        this.submitting = false
       }
     },
-    back() {
+    back(force = false) {
+      if (force !== true && this.isDirty && this.$confirm) {
+        this.$confirm.require({
+          header: 'Neuložené zmeny',
+          message: 'Máte neuložené zmeny. Naozaj chcete odísť?',
+          acceptLabel: 'Odísť',
+          rejectLabel: 'Zostať',
+          acceptClass: 'p-button-danger',
+          rejectClass: 'p-button-secondary',
+          accept: () => {
+            this.$emit('switch', 'Doklady', this.compData)
+          }
+        })
+        return
+      }
       this.$emit('switch', 'Doklady', this.compData)
     }
   }
-}
+})
 </script>
-
-<style scoped>
-.page {
-  width: 100%;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
-.form-container {
-  max-width: 600px;
-  margin: 40px auto;
-  padding: 30px;
-  background: var(--app-card-bg);
-  border-radius: 4px;
-  border: 1px solid var(--app-border-color);
-}
-
-.form-title {
-  margin: 0 0 24px 0;
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--app-card-color);
-}
-
-.page-header {
-  background: var(--app-card-bg);
-  color: var(--app-card-color);
-  border-bottom: 1px solid var(--app-border-color);
-  padding: 0 20px;
-  min-height: 60px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.page-main {
-  overflow-y: auto;
-  padding: 20px;
-}
-
-.controls {
-  height: 100%;
-  display: flex;
-  align-items: center;
-}
-
-.controls-right {
-  height: 100%;
-  display: flex;
-  align-items: center;
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.form-row {
-  display: grid;
-  grid-template-columns: 150px 1fr;
-  gap: 12px;
-  align-items: center;
-}
-
-.form-label {
-  font-weight: 600;
-}
-
-.form-actions {
-  display: flex;
-  gap: 10px;
-  justify-content: flex-end;
-  padding-top: 8px;
-}
-
-.form-field {
-  width: 100%;
-}
-
-@media (max-width: 640px) {
-  .form-row {
-    grid-template-columns: 1fr;
-  }
-}
-</style>

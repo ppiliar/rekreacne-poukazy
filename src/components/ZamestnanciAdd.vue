@@ -2,7 +2,9 @@
   <div class="page">
     <header class="page-header">
       <div class="controls">
-        <Button severity="secondary" @click="back">Späť</Button>
+        <Button severity="secondary" outlined :label="'Späť'" @click="back()">
+          <template #icon><ArrowLeftIcon class="icon" /></template>
+        </Button>
       </div>
       <div class="controls-right">
         <ThemeToggle />
@@ -11,21 +13,45 @@
 
     <main class="page-main">
       <div class="form-container">
-        <h2 class="form-title">Pridať zamestnanca</h2>
-        <form @submit.prevent="submit" class="form">
+        <h1 class="form-title">Pridať zamestnanca</h1>
+        <form @submit.prevent="submit" class="form" novalidate>
           <div class="form-row">
-            <label class="form-label" for="meno">Meno</label>
-            <InputText id="meno" v-model="form.meno" placeholder="Zadajte meno" class="form-field" />
+            <label class="form-label" for="meno">
+              Meno<span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <div class="field-group">
+              <InputText
+                id="meno"
+                v-model="form.meno"
+                placeholder="Zadajte meno"
+                class="form-field"
+                :invalid="Boolean(errors.meno)"
+                @update:modelValue="errors.meno = ''"
+              />
+              <small v-if="errors.meno" class="field-error">{{ errors.meno }}</small>
+            </div>
           </div>
 
           <div class="form-row">
-            <label class="form-label" for="priezvisko">Priezvisko</label>
-            <InputText id="priezvisko" v-model="form.priezvisko" placeholder="Zadajte priezvisko" class="form-field" />
+            <label class="form-label" for="priezvisko">
+              Priezvisko<span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <div class="field-group">
+              <InputText
+                id="priezvisko"
+                v-model="form.priezvisko"
+                placeholder="Zadajte priezvisko"
+                class="form-field"
+                :invalid="Boolean(errors.priezvisko)"
+                @update:modelValue="errors.priezvisko = ''"
+              />
+              <small v-if="errors.priezvisko" class="field-error">{{ errors.priezvisko }}</small>
+            </div>
           </div>
 
           <div class="form-actions">
-            <Button type="submit" severity="primary">Pridať</Button>
-            <Button type="button" severity="secondary" @click="back">Zrušiť</Button>
+            <Button type="button" severity="secondary" outlined @click="back()">Zrušiť</Button>
+            <Button type="submit" severity="primary" :disabled="submitting" :loading="submitting">Pridať</Button>
           </div>
         </form>
       </div>
@@ -33,135 +59,107 @@
   </div>
 </template>
 
-<script>
+<script lang="ts">
+import { defineComponent } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { ArrowLeft as ArrowLeftIcon } from 'lucide-vue-next'
 import ThemeToggle from './ThemeToggle.vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 
-export default {
+export default defineComponent({
   name: 'ZamestnanciAdd',
-  components: { ThemeToggle, Button, InputText },
+  components: { ArrowLeftIcon, ThemeToggle, Button, InputText },
   data() {
     return {
+      submitting: false,
+      initialSnapshot: '',
+      errors: {
+        meno: '',
+        priezvisko: ''
+      },
       form: {
         meno: '',
         priezvisko: ''
       }
     }
   },
+  computed: {
+    currentSnapshot(): string {
+      return JSON.stringify(this.form)
+    },
+    isDirty(): boolean {
+      return Boolean(this.initialSnapshot) && this.currentSnapshot !== this.initialSnapshot
+    }
+  },
+  mounted() {
+    this.initialSnapshot = this.currentSnapshot
+    this.$nextTick(() => {
+      document.getElementById('meno')?.focus()
+    })
+  },
   methods: {
+    focusField(id: string) {
+      this.$nextTick(() => {
+        document.getElementById(id)?.focus()
+      })
+    },
     async submit() {
-      if (!this.form.meno.trim() || !this.form.priezvisko.trim()) {
+      if (this.submitting) return
+
+      const meno = (this.form.meno || '').trim()
+      const priezvisko = (this.form.priezvisko || '').trim()
+      this.errors.meno = meno ? '' : 'Zadajte meno'
+      this.errors.priezvisko = priezvisko ? '' : 'Zadajte priezvisko'
+
+      if (!meno || !priezvisko) {
         this.$toast.add({ severity: 'warn', summary: 'Upozornenie', detail: 'Vyplňte všetky polia', life: 3000 })
+        this.focusField(!meno ? 'meno' : 'priezvisko')
         return
       }
 
+      this.submitting = true
       try {
         await invoke('add_zamestnanec', {
-          meno: this.form.meno,
-          priezvisko: this.form.priezvisko
+          meno,
+          priezvisko
         })
         this.$toast.add({ severity: 'success', summary: 'OK', detail: 'Zamestnanec bol pridaný', life: 2500 })
-        this.back()
+        this.back(true)
       } catch (error) {
-        if (error.includes('already exists') || error.includes('QueryReturned')) {
+        const msg = String(error)
+        if (msg.includes('already exists') || msg.includes('QueryReturned')) {
           this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Tento zamestnanec už existuje', life: 3500 })
         } else {
-          this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri pridávaní: ' + error, life: 4000 })
+          this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri pridávaní: ' + msg, life: 4000 })
         }
+      } finally {
+        this.submitting = false
       }
     },
-    back() {
+    back(force = false) {
+      if (force !== true && this.isDirty && this.$confirm) {
+        this.$confirm.require({
+          header: 'Neuložené zmeny',
+          message: 'Máte neuložené zmeny. Naozaj chcete odísť?',
+          acceptLabel: 'Odísť',
+          rejectLabel: 'Zostať',
+          acceptClass: 'p-button-danger',
+          rejectClass: 'p-button-secondary',
+          accept: () => {
+            this.$emit('switch', 'Zamestnanci')
+          }
+        })
+        return
+      }
       this.$emit('switch', 'Zamestnanci')
     }
   }
-}
+})
 </script>
 
 <style scoped>
-.page {
-  width: 100%;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
 .form-container {
   max-width: 500px;
-  margin: 40px auto;
-  padding: 30px;
-  background: var(--app-card-bg);
-  border-radius: 4px;
-  border: 1px solid var(--app-border-color);
-}
-
-.form-title {
-  margin: 0 0 24px 0;
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--app-card-color);
-}
-
-.page-header {
-  background: var(--app-card-bg);
-  color: var(--app-card-color);
-  border-bottom: 1px solid var(--app-border-color);
-  padding: 0 20px;
-  min-height: 60px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.page-main {
-  overflow-y: auto;
-  padding: 20px;
-}
-
-.controls {
-  height: 100%;
-  display: flex;
-  align-items: center;
-}
-
-.controls-right {
-  height: 100%;
-  display: flex;
-  align-items: center;
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.form-row {
-  display: grid;
-  grid-template-columns: 150px 1fr;
-  gap: 12px;
-  align-items: center;
-}
-
-.form-label {
-  font-weight: 600;
-}
-
-.form-actions {
-  display: flex;
-  gap: 10px;
-  justify-content: flex-end;
-  padding-top: 8px;
-}
-
-.form-field {
-  width: 100%;
-}
-
-@media (max-width: 640px) {
-  .form-row {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

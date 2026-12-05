@@ -7,6 +7,8 @@
   ],
   "permissions": [
     "core:default",
-    "dialog:allow-confirm"
+    "log:default",
+    "dialog:allow-open",
+    "dialog:allow-save"
   ]
 }

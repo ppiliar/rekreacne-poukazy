@@ -2,7 +2,7 @@
   <div class="page">
     <header class="page-header">
       <div class="controls">
-        <Button severity="secondary" :label="'Späť'" @click="back">
+        <Button severity="secondary" outlined :label="'Späť'" @click="back">
           <template #icon><ArrowLeftIcon class="icon" /></template>
         </Button>
         <Button :label="'Pridať doklad'" @click="add">
@@ -10,7 +10,7 @@
         </Button>
       </div>
       <div class="controls-right">
-        <Button :label="'Tlačiť'" @click="printPdf">
+        <Button severity="secondary" outlined :label="'Tlačiť'" @click="printPdf">
           <template #icon><PrinterIcon class="icon" /></template>
         </Button>
         <ThemeToggle />
@@ -31,7 +31,7 @@
             <div class="value">{{ celkSuma }} €</div>
           </div>
           <div class="stat-row">
-            <div class="label">Celkovo preplatené:</div>
+            <div class="label">Celkovo preplatené (schválené):</div>
             <div class="value">{{ celkPrep }} €</div>
           </div>
           <div class="stat-row">
@@ -43,15 +43,16 @@
         <div class="dashboard dashboard-right">
           <div class="progress-wrap">
             <Knob :modelValue="percent" readonly :size="110" valueTemplate="{value}%" />
-            <div class="progress">{{ celkPrep }} / 275 €</div>
+            <div class="progress">{{ celkPrep }} / {{ maxPreplatenieFormatted }} €</div>
           </div>
         </div>
       </div>
 
       <div class="filter-bar">
         <div class="filter-bar-left">
-          <span class="filter-label">Rok:</span>
+          <label class="filter-label" for="rok-filter">Rok:</label>
           <Select
+            inputId="rok-filter"
             v-model="rok"
             :options="roky"
             optionLabel="Rok"
@@ -59,33 +60,88 @@
             class="year-select"
           />
         </div>
+        <div class="filter-bar-right" role="group" aria-label="Typ dokladov">
+          <Button size="small" label="Rekreačné" aria-current="page">
+            <template #icon><UmbrellaIcon class="icon" /></template>
+          </Button>
+          <Button size="small" severity="secondary" outlined label="Športové" @click="switchToSport">
+            <template #icon><DumbbellIcon class="icon" /></template>
+          </Button>
+        </div>
       </div>
 
       <div class="table">
-        <DataTable :value="tableData" dataKey="ID" stripedRows showGridlines>
-          <Column field="Suma" header="Cena zájazdu" style="width: 120px" bodyStyle="text-align: right">
-            <template #body="{ data }">{{ sumaFormatter(data) }} €</template>
+        <DataTable :value="tableData" dataKey="ID" :loading="loading" scrollable stripedRows showGridlines>
+          <Column
+            field="Suma"
+            header="Cena zájazdu"
+            sortable
+            style="min-width: 130px"
+            headerStyle="text-align: right"
+            bodyStyle="text-align: right"
+          >
+            <template #body="{ data }">
+              <span class="table-num">{{ sumaFormatter(data) }} €</span>
+            </template>
           </Column>
-          <Column field="Datum" header="Dátum" style="width: 120px">
-            <template #body="{ data }">{{ datumFormatter(data.Datum) }}</template>
+          <Column field="Datum" header="Dátum" sortable style="min-width: 120px">
+            <template #body="{ data }">
+              <span class="table-num">{{ datumFormatter(data.Datum) }}</span>
+            </template>
           </Column>
-          <Column field="Preplatene" header="Preplatené" style="width: 120px" bodyStyle="text-align: right">
-            <template #body="{ data }">{{ prepFormatter(data) }} €</template>
+          <Column
+            field="Preplatene"
+            header="Preplatené"
+            sortable
+            style="min-width: 120px"
+            headerStyle="text-align: right"
+            bodyStyle="text-align: right"
+          >
+            <template #body="{ data }">
+              <span class="table-num">{{ prepFormatter(data) }} €</span>
+            </template>
           </Column>
-          <Column field="Schvalene" header="Stav" style="width: 100px" />
-          <Column field="Poznamka" header="Poznámka" />
-          <Column header="Akcie" style="width: 100px" bodyStyle="text-align:right">
+          <Column field="Schvalene" header="Stav" sortable style="min-width: 120px">
+            <template #body="{ data }">
+              <Tag :value="data.Schvalene" :severity="statusSeverity(data.Schvalene)" />
+            </template>
+          </Column>
+          <Column field="Poznamka" header="Poznámka" style="min-width: 180px" />
+          <Column
+            header="Akcie"
+            style="min-width: 110px"
+            headerStyle="text-align: right"
+            bodyStyle="text-align: right"
+          >
             <template #body="{ data }">
               <div class="row-actions">
-                <Button severity="warn" rounded text @click.stop="edit(data.ID)">
+                <Button
+                  severity="warn"
+                  rounded
+                  text
+                  aria-label="Upraviť doklad"
+                  v-tooltip.top="'Upraviť doklad'"
+                  @click.stop="edit(data.ID)"
+                >
                   <template #icon><PencilIcon class="icon" /></template>
                 </Button>
-                <Button severity="danger" rounded text @click.stop="remove(data.ID)">
+                <Button
+                  severity="danger"
+                  rounded
+                  text
+                  aria-label="Odstrániť doklad"
+                  v-tooltip.top="'Odstrániť doklad'"
+                  @click.stop="remove(data.ID)"
+                >
                   <template #icon><Trash2Icon class="icon" /></template>
                 </Button>
               </div>
             </template>
           </Column>
+
+          <template #empty>
+            <div class="empty-state">Žiadne doklady za rok {{ rok }}.</div>
+          </template>
         </DataTable>
       </div>
     </main>
@@ -103,7 +159,7 @@
 
       <div class="print-summary">
         <div><strong>Cena zájazdov celkom:</strong> {{ celkSuma }} €</div>
-        <div><strong>Celkovo preplatené:</strong> {{ celkPrep }} €</div>
+        <div><strong>Celkovo preplatené (schválené):</strong> {{ celkPrep }} €</div>
         <div><strong>Možné preplatiť:</strong> {{ moznePrep }} €</div>
       </div>
 
@@ -113,14 +169,14 @@
             <th style="width: 16%">Cena zájazdu</th>
             <th style="width: 16%">Dátum</th>
             <th style="width: 16%">Preplatené</th>
-            <th style="width: 16%">Schválené</th>
+            <th style="width: 16%">Stav</th>
             <th>Poznámka</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="doc in tableData" :key="doc.ID">
             <td class="num">{{ sumaFormatter(doc) }} €</td>
-            <td>{{ doc.Datum }}</td>
+            <td>{{ datumFormatter(doc.Datum) }}</td>
             <td class="num">{{ prepFormatter(doc) }} €</td>
             <td>{{ doc.Schvalene }}</td>
             <td class="note">{{ doc.Poznamka }}</td>
@@ -131,10 +187,12 @@
   </div>
 </template>
 
-<script>
+<script lang="ts">
+import { defineComponent, type PropType } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import {
   ArrowLeft as ArrowLeftIcon,
+  Dumbbell as DumbbellIcon,
   Pencil as PencilIcon,
   Plus as PlusIcon,
   Printer as PrinterIcon,
@@ -147,16 +205,27 @@ import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
 import Select from 'primevue/select'
 import Knob from 'primevue/knob'
-import { formatDecimal, parseDecimal } from '../utils/numberFormat'
+import Tag from 'primevue/tag'
+import Tooltip from 'primevue/tooltip'
+import { formatDecimal } from '../utils/numberFormat'
 import { formatDateDisplay } from '../utils/dateFormat'
+import { MAX_PREPLATENIE, MAX_PREPLATENIE_CENTS, fromCents, toCents } from '../utils/money'
+import type { ApprovalStatus, DateInput, Doklad, Rok, UiState, Zamestnanec } from '../types/models'
 
-const MAX_PREPLATENIE = 275
-
-export default {
+export default defineComponent({
   name: 'Doklady',
-  props: ['compData'],
+  inject: {
+    uiState: { default: null }
+  },
+  props: {
+    compData: {
+      type: [Number, String] as PropType<number | string>,
+      required: false
+    }
+  },
   components: {
     ArrowLeftIcon,
+    DumbbellIcon,
     PlusIcon,
     PrinterIcon,
     PencilIcon,
@@ -167,35 +236,65 @@ export default {
     DataTable,
     Column,
     Select,
-    Knob
+    Knob,
+    Tag
   },
-  data() {
+  directives: {
+    tooltip: Tooltip
+  },
+  data(): {
+    zamestnanec: Partial<Zamestnanec>
+    tableData: Doklad[]
+    rok: number
+    roky: Rok[]
+    celkSuma: string
+    celkPrep: string
+    maxPreplatenie: number
+    loading: boolean
+    printCreatedAt: string
+  } {
+    const state = (this as unknown as { uiState?: UiState | null }).uiState
+    const savedRok = state?.selectedRokByScope?.[`doklady:${this.compData}`]
     return {
       zamestnanec: {},
       tableData: [],
-      rok: this.getCurrentYear(),
+      rok: savedRok ?? this.getCurrentYear(),
       roky: [],
-      celkSuma: 0,
-      celkPrep: 0,
+      celkSuma: formatDecimal(0),
+      celkPrep: formatDecimal(0),
       maxPreplatenie: MAX_PREPLATENIE,
+      loading: false,
       printCreatedAt: ''
     }
   },
   computed: {
-    moznePrep() {
-      return formatDecimal(Math.max(0, MAX_PREPLATENIE - parseDecimal(this.celkPrep)))
+    moznePrep(): string {
+      const remainingCents = Math.max(0, MAX_PREPLATENIE_CENTS - toCents(this.celkPrep))
+      return formatDecimal(fromCents(remainingCents))
     },
-    percent() {
-      const prep = parseDecimal(this.celkPrep)
-      return Math.floor((prep / MAX_PREPLATENIE) * 100)
+    percent(): number {
+      const prepCents = toCents(this.celkPrep)
+      const pct = Math.floor((prepCents / MAX_PREPLATENIE_CENTS) * 100)
+      return Math.min(100, Math.max(0, pct))
+    },
+    maxPreplatenieFormatted(): string {
+      return formatDecimal(this.maxPreplatenie)
     }
   },
   watch: {
-    rok() {
+    rok(val: number) {
+      const state = (this as unknown as { uiState?: UiState | null }).uiState
+      if (state && this.compData !== undefined && this.compData !== null) {
+        state.selectedRokByScope[`doklady:${this.compData}`] = val
+      }
       this.updateTable()
     }
   },
   async mounted() {
+    const state = (this as unknown as { uiState?: UiState | null }).uiState
+    if (state && this.compData !== undefined && this.compData !== null) {
+      state.selectedRokByScope[`doklady:${this.compData}`] = this.rok
+    }
     await this.loadData()
 
     window.addEventListener('afterprint', this.onAfterPrint)
@@ -205,48 +304,71 @@ export default {
   },
   methods: {
     async loadData() {
+      this.loading = true
       try {
-        this.zamestnanec = await invoke('get_zamestnanec', { id: this.compData })
+        this.zamestnanec = await invoke<Zamestnanec>('get_zamestnanec', { id: this.compData })
+        const state = (this as unknown as { uiState?: UiState | null }).uiState
+        if (state && this.zamestnanec && typeof this.zamestnanec.ID === 'number') {
+          state.currentEmployee = { ...(this.zamestnanec as Zamestnanec) }
+        }
         await this.loadRoky()
         await this.updateTable()
       } catch (error) {
         this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri načítaní: ' + error, life: 4000 })
+      } finally {
+        this.loading = false
       }
     },
     async loadRoky() {
       try {
-        this.roky = await invoke('get_roky')
-        // Add current year if not present
+        this.roky = await invoke<Rok[]>('get_roky')
         const currentYear = this.getCurrentYear()
         if (!this.roky.find(r => r.Rok === currentYear)) {
           this.roky.unshift({ Rok: currentYear })
         }
-      } catch (error) {
-        this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri načítaní rokov: ' + error, life: 4000 })
+      } catch {
+        this.roky = [{ Rok: this.getCurrentYear() }]
       }
     },
     async updateTable() {
+      this.loading = true
       try {
-        this.tableData = await invoke('get_doklady', { zamId: this.compData, rok: this.rok })
+        this.tableData = await invoke<Doklad[]>('get_doklady', { zamId: this.compData, rok: this.rok })
         this.calculateTotals()
       } catch (error) {
         this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri načítaní dokladov: ' + error, life: 4000 })
+      } finally {
+        this.loading = false
       }
     },
     calculateTotals() {
-      this.celkSuma = formatDecimal(this.tableData.reduce((sum, doc) => sum + parseDecimal(doc.Suma), 0))
-      this.celkPrep = formatDecimal(this.tableData.reduce((sum, doc) => sum + parseDecimal(doc.Preplatene), 0))
+      const totalSumaCents = this.tableData.reduce((sum, doc) => sum + toCents(doc.Suma), 0)
+      const totalApprovedPrepCents = this.tableData
+        .filter(doc => doc.Schvalene === 'Schválené')
+        .reduce((sum, doc) => sum + toCents(doc.Preplatene), 0)
+
+      this.celkSuma = formatDecimal(fromCents(totalSumaCents))
+      this.celkPrep = formatDecimal(fromCents(totalApprovedPrepCents))
+    },
+    statusSeverity(status: ApprovalStatus | string): 'success' | 'warn' | 'danger' | 'secondary' {
+      if (status === 'Schválené') return 'success'
+      if (status === 'Čakajúce') return 'warn'
+      if (status === 'Zamietnuté') return 'danger'
+      return 'secondary'
     },
     back() {
       this.$emit('switch', 'Zamestnanci')
     },
+    switchToSport() {
+      this.$emit('switch', 'SportDoklady', this.compData)
+    },
     add() {
       this.$emit('switch', 'DokladyAdd', this.compData)
     },
-    edit(id) {
+    edit(id: number | string) {
       this.$emit('switch', 'DokladyEdit', { zamId: this.compData, dokladId: id })
     },
-    remove(id) {
+    remove(id: number | string) {
       const dokladId = Number(id)
       if (!Number.isInteger(dokladId)) {
         this.$toast.add({ severity: 'error', summary: 'Chyba', detail: 'Neplatné ID dokladu', life: 4000 })
@@ -258,6 +380,7 @@ export default {
         message: 'Naozaj odstrániť tento doklad?',
         acceptLabel: 'Áno',
         rejectLabel: 'Nie',
+        acceptClass: 'p-button-danger',
         rejectClass: 'p-button-secondary',
         accept: async () => {
           try {
@@ -286,58 +409,30 @@ export default {
     onAfterPrint() {
       // no-op; kept for potential future cleanups
     },
-    getCurrentYear() {
+    getCurrentYear(): number {
       return new Date().getFullYear()
     },
-    datumFormatter(datum) {
+    datumFormatter(datum: DateInput): string {
       return formatDateDisplay(datum)
     },
-    sumaFormatter(row) {
+    sumaFormatter(row: Doklad): string {
       return formatDecimal(row.Suma)
     },
-    prepFormatter(row) {
+    prepFormatter(row: Doklad): string {
       return formatDecimal(row.Preplatene)
     }
   }
-}
+})
 </script>
 
 <style scoped>
-.page {
-  width: 100%;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
-.page-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 20px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.badge-icon {
-  width: 16px;
-  height: 16px;
-}
-
-.badge-rekreacia {
-  background: rgba(34, 197, 94, 0.15);
-  color: #22c55e;
-  border: 1px solid rgba(34, 197, 94, 0.3);
-}
-
 .dashboard {
   min-height: 140px;
   height: auto;
-  padding: 10px 20px;
+  padding: 14px 20px;
   background: var(--app-card-bg);
   border: 1px solid var(--app-border-color);
-  border-radius: 4px;
+  border-radius: var(--app-radius);
 }
 
 .dashboard-right {
@@ -386,14 +481,17 @@ export default {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-top: 20px;
   padding: 12px 16px;
   background: var(--app-card-bg);
   border: 1px solid var(--app-border-color);
-  border-radius: 4px;
+  border-radius: var(--app-radius);
 }
 
-.filter-bar-left {
+.filter-bar-left,
+.filter-bar-right {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -405,7 +503,7 @@ export default {
 }
 
 .year-select {
-  width: 120px;
+  width: 140px;
 }
 
 .table {
@@ -413,64 +511,15 @@ export default {
   padding: 20px;
   background: var(--app-card-bg);
   border: 1px solid var(--app-border-color);
-  border-radius: 4px;
-}
-
-.bold {
-  font-weight: bold;
+  border-radius: var(--app-radius);
+  overflow-x: auto;
 }
 
 .progress {
   padding: 20px;
   text-align: center;
   font-size: 16px;
-}
-
-.page-header {
-  background: var(--app-card-bg);
-  color: var(--app-card-color);
-  border-bottom: 1px solid var(--app-border-color);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0 20px;
-  min-height: 60px;
-}
-
-.controls {
-  display: flex;
-  gap: 10px;
-}
-
-.controls-right {
-  display: flex;
-  gap: 10px;
-}
-
-.page-main {
-  overflow-y: auto;
-  padding: 20px;
-}
-
-h1, h2 {
-  margin: 0;
-  padding: 5px 0;
-}
-
-.table-controls-header {
-  display: flex;
-  justify-content: flex-end;
-  width: 100%;
-}
-
-.year-select {
-  width: 140px;
-}
-
-.row-actions {
-  display: inline-flex;
-  justify-content: flex-end;
-  gap: 8px;
+  font-variant-numeric: tabular-nums;
 }
 
 .progress-wrap {
@@ -479,18 +528,16 @@ h1, h2 {
   gap: 18px;
 }
 
-.icon {
-  width: 18px;
-  height: 18px;
-}
-
 .print-only {
   display: none;
 }
 
 @media print {
   .page {
+    display: block !important;
     height: auto;
+    min-height: 0;
+    overflow: visible !important;
   }
 
   .page-header,
@@ -500,9 +547,10 @@ h1, h2 {
 
   .print-only {
     display: block;
-    padding: 16mm;
+    padding: 0;
     color: #000;
     background: #fff;
+    overflow: visible !important;
   }
 
   .print-header {
@@ -553,11 +601,6 @@ h1, h2 {
   .print-table td.note {
     white-space: pre-wrap;
     word-break: break-word;
-  }
-
-  @page {
-    size: A4;
-    margin: 0;
   }
 }
 

@@ -1,12 +1,13 @@
 <template>
-  <div id="app" class="app-container">
+  <div class="app-container">
     <Toast />
     <ConfirmDialog />
     <component :is="currentComponent" :comp-data="componentData" @switch="handleSwitch" />
   </div>
 </template>
 
-<script>
+<script lang="ts">
+import { defineComponent } from 'vue'
 import Toast from 'primevue/toast'
 import ConfirmDialog from 'primevue/confirmdialog'
 import Zamestnanci from './components/Zamestnanci.vue'
@@ -19,9 +20,10 @@ import SportDoklady from './components/SportDoklady.vue'
 import SportDokladyAdd from './components/SportDokladyAdd.vue'
 import SportDokladyEdit from './components/SportDokladyEdit.vue'
 import Reports from './components/Reports.vue'
-import { invoke } from '@tauri-apps/api/core'
+import type { ThemeState, UiState, ViewName } from './types/models'
+import { applyTheme, getInitialTheme } from './utils/theme'
 
-export default {
+export default defineComponent({
   components: {
     Toast,
     ConfirmDialog,
@@ -40,73 +42,50 @@ export default {
     return {
       theme: this.theme,
       toggleTheme: this.toggleTheme,
-      setTheme: this.setTheme
+      setTheme: this.setTheme,
+      uiState: this.uiState
     }
   },
-  data() {
+  data(): {
+    theme: ThemeState
+    uiState: UiState
+    currentComponent: ViewName
+    componentData: unknown
+  } {
     return {
       theme: {
         mode: 'light'
+      },
+      uiState: {
+        zamestnanciSearch: '',
+        zamestnanciSortField: 'Priezvisko',
+        zamestnanciSortOrder: 1,
+        selectedRokByScope: {},
+        currentEmployee: null
       },
       currentComponent: 'Zamestnanci',
       componentData: null
     }
   },
-  async mounted() {
+  mounted() {
     this.initTheme()
-
-    // Initialize database when app loads
-    try {
-      await invoke('init_db')
-    } catch (error) {
-      this.$toast.add({
-        severity: 'error',
-        summary: 'Chyba',
-        detail: 'Failed to initialize database: ' + error,
-        life: 4000
-      })
-    }
   },
   methods: {
     initTheme() {
-      try {
-        const stored = localStorage.getItem('theme.mode')
-
-        if (stored === 'dark' || stored === 'light') {
-          this.setTheme(stored)
-          return
-        }
-
-        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-        this.setTheme(prefersDark ? 'dark' : 'light')
-      } catch {
-        this.setTheme('light')
-      }
+      this.setTheme(getInitialTheme())
     },
-    setTheme(mode) {
-      this.theme.mode = mode === 'dark' ? 'dark' : 'light'
-
-      if (this.theme.mode === 'dark') {
-        document.documentElement.setAttribute('data-theme', 'dark')
-      } else {
-        document.documentElement.removeAttribute('data-theme')
-      }
-
-      try {
-        localStorage.setItem('theme.mode', this.theme.mode)
-      } catch {
-        // ignore
-      }
+    setTheme(mode: string) {
+      this.theme.mode = applyTheme(mode)
     },
     toggleTheme() {
       this.setTheme(this.theme.mode === 'dark' ? 'light' : 'dark')
     },
-    handleSwitch(componentName, data) {
+    handleSwitch(componentName: ViewName, data: unknown = null) {
       this.currentComponent = componentName
       this.componentData = data
     }
   }
-}
+})
 </script>
 
 <style scoped>

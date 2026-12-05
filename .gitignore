@@ -12,6 +12,10 @@ dist
 dist-ssr
 *.local
 test-results
+playwright-report/
+*.db
+*.db-wal
+*.db-shm
 
 # Editor directories and files
 .vscode/*
