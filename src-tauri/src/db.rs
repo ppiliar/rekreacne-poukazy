@@ -526,7 +526,7 @@ impl Database {
     }
 
     fn schema_migrations() -> Migrations<'static> {
-        Migrations::new(vec![
+        const MIGRATIONS: &[M<'static>] = &[
             M::up(
                 "CREATE TABLE IF NOT EXISTS Zamestnanci (
                     Meno TEXT NOT NULL,
@@ -570,7 +570,8 @@ impl Database {
                 "CREATE INDEX IF NOT EXISTS idx_doklady_zam_rok ON Doklady(ZAM_ID, Rok);
                  CREATE INDEX IF NOT EXISTS idx_sport_doklady_zam_rok ON SportDoklady(ZAM_ID, Rok);",
             ),
-        ])
+        ];
+        Migrations::from_slice(MIGRATIONS)
     }
 
     fn is_leap_year(year: i32) -> bool {

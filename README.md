@@ -7,7 +7,7 @@ Tauri v2 desktopová aplikácia na evidenciu rekreačných a športových poukaz
 - **Frontend:** Vue 3 + TypeScript + PrimeVue (Aura theme)
 - **Backend:** Rust + Tauri v2
 - **Databáza:** SQLite (lokálna databáza)
-- **Testovanie & kvalita:** Vitest + Playwright + ESLint + vue-tsc
+- **Testovanie & kvalita:** Vitest + Playwright + Oxlint + vue-tsc
 
 ## Funkcie
 
@@ -42,7 +42,7 @@ bun run tauri:dev
 ### Testy a kontrola kódu
 
 ```bash
-bun run lint           # ESLint kontrola
+bun run lint           # Oxlint kontrola
 bun run typecheck      # vue-tsc kontrola
 bun run test:unit      # Vitest unit testy
 bun run test:e2e       # Playwright E2E testy
