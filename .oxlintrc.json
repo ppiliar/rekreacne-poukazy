@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "vue"],
+  "plugins": ["typescript", "react"],
   "categories": {
     "correctness": "error"
   },
@@ -17,7 +17,7 @@
     "test-results/**"
   ],
   "rules": {
-    "vue/no-reserved-component-names": "off",
+    "react/react-in-jsx-scope": "off",
     "no-unused-vars": [
       "error",
       {

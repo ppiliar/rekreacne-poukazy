@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite'
-import vue from '@vitejs/plugin-vue'
+import react from '@vitejs/plugin-react'
 import { fileURLToPath, URL } from 'node:url'
 
 export default defineConfig(({ mode }) => {
@@ -13,18 +13,22 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    plugins: [vue()],
+    plugins: [react()],
     resolve: {
       alias
     },
     build: {
       target: 'es2020',
       outDir: 'dist',
-      minify: 'esbuild'
+      minify: 'oxc'
     },
+    clearScreen: false,
     server: {
       port: 5173,
-      strictPort: false
+      strictPort: false,
+      watch: {
+        ignored: ['**/src-tauri/**']
+      }
     }
   }
 })

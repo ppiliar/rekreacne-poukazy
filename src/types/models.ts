@@ -10,6 +10,8 @@ export interface Zamestnanec {
   ID: number
   Meno: string
   Priezvisko: string
+  Archivovany?: number
+  DokladyCount?: number
 }
 
 export interface Doklad {
@@ -83,8 +85,11 @@ export type NumericInput = number | string | null | undefined
 
 export type DateInput = Date | string | null | undefined
 
+export type EmployeeFilter = 'active' | 'archived' | 'all'
+
 export interface UiState {
   zamestnanciSearch: string
+  zamestnanciFilter: EmployeeFilter
   zamestnanciSortField: string
   zamestnanciSortOrder: number
   selectedRokByScope: Record<string, number>

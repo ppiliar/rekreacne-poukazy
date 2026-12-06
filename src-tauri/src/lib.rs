@@ -63,13 +63,20 @@ fn build_log_plugin(
     log_level: log::LevelFilter,
     target: tauri_plugin_log::Target,
 ) -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    tauri_plugin_log::Builder::new()
+    let mut builder = tauri_plugin_log::Builder::new()
         .level(log_level)
         .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
         .max_file_size(1_048_576)
         .clear_targets()
-        .target(target)
-        .build()
+        .target(target);
+
+    if cfg!(debug_assertions) {
+        builder = builder.target(tauri_plugin_log::Target::new(
+            tauri_plugin_log::TargetKind::Stdout,
+        ));
+    }
+
+    builder.build()
 }
 
 fn init_logging(app: &tauri::App) {
@@ -135,6 +142,20 @@ fn edit_zamestnanec(
 ) -> Result<(), String> {
     db.get()?
         .edit_zamestnanec(id, &meno, &priezvisko)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn archive_zamestnanec(db: tauri::State<'_, DbState>, id: i32) -> Result<(), String> {
+    db.get()?
+        .archive_zamestnanec(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn restore_zamestnanec(db: tauri::State<'_, DbState>, id: i32) -> Result<(), String> {
+    db.get()?
+        .restore_zamestnanec(id)
         .map_err(|e| e.to_string())
 }
 
@@ -402,6 +423,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             add_zamestnanec,
             edit_zamestnanec,
+            archive_zamestnanec,
+            restore_zamestnanec,
             remove_zamestnanec,
             get_zamestnanec,
             get_zamestnanci,

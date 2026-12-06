@@ -17,6 +17,7 @@ const MAX_PRE_RESTORE_BACKUPS: usize = 3;
 #[derive(Debug)]
 pub enum DbError {
     AlreadyExists,
+    ArchivedExists,
     NotFound,
     Validation(String),
     LockPoisoned,
@@ -28,6 +29,7 @@ impl fmt::Display for DbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DbError::AlreadyExists => write!(f, "Employee already exists"),
+            DbError::ArchivedExists => write!(f, "Employee already exists in archive"),
             DbError::NotFound => write!(f, "Record not found"),
             DbError::Validation(msg) => write!(f, "{msg}"),
             DbError::LockPoisoned => write!(f, "Database lock poisoned"),
@@ -62,6 +64,10 @@ pub struct Zamestnanec {
     pub meno: String,
     #[serde(rename = "Priezvisko")]
     pub priezvisko: String,
+    #[serde(rename = "Archivovany")]
+    pub archivovany: i32,
+    #[serde(rename = "DokladyCount")]
+    pub doklady_count: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -543,7 +549,7 @@ impl Database {
                     Rok INTEGER NOT NULL,
                     ZAM_ID INTEGER NOT NULL,
                     ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
-                    FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE CASCADE
+                    FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE RESTRICT
                 );
 
                 CREATE TABLE IF NOT EXISTS SportDoklady (
@@ -563,11 +569,12 @@ impl Database {
                     Clenstvo6M INTEGER NOT NULL DEFAULT 0,
                     TrvalyPobytSR INTEGER NOT NULL DEFAULT 1,
                     ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
-                    FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE CASCADE
+                    FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE RESTRICT
                 );",
             ),
             M::up(
-                "CREATE INDEX IF NOT EXISTS idx_doklady_zam_rok ON Doklady(ZAM_ID, Rok);
+                "ALTER TABLE Zamestnanci ADD COLUMN Archivovany INTEGER NOT NULL DEFAULT 0;
+                 CREATE INDEX IF NOT EXISTS idx_doklady_zam_rok ON Doklady(ZAM_ID, Rok);
                  CREATE INDEX IF NOT EXISTS idx_sport_doklady_zam_rok ON SportDoklady(ZAM_ID, Rok);",
             ),
         ];
@@ -781,10 +788,10 @@ impl Database {
         meno: &str,
         priezvisko: &str,
         exclude_id: Option<i32>,
-    ) -> SqliteResult<bool> {
+    ) -> SqliteResult<Option<bool>> {
         let target_meno = meno.to_lowercase();
         let target_priezvisko = priezvisko.to_lowercase();
-        let mut stmt = conn.prepare("SELECT ID, Meno, Priezvisko FROM Zamestnanci")?;
+        let mut stmt = conn.prepare("SELECT ID, Meno, Priezvisko, Archivovany FROM Zamestnanci")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let id: i32 = row.get(0)?;
@@ -796,10 +803,25 @@ impl Database {
             if existing_meno.trim().to_lowercase() == target_meno
                 && existing_priezvisko.trim().to_lowercase() == target_priezvisko
             {
-                return Ok(true);
+                let archivovany: i32 = row.get(3)?;
+                return Ok(Some(archivovany != 0));
             }
         }
-        Ok(false)
+        Ok(None)
+    }
+
+    fn ensure_employee_active(conn: &Connection, zam_id: i32) -> Result<(), DbError> {
+        let archivovany: i32 = conn.query_row(
+            "SELECT Archivovany FROM Zamestnanci WHERE ID = ?",
+            [zam_id],
+            |row| row.get(0),
+        )?;
+        if archivovany != 0 {
+            return Err(DbError::Validation(
+                "Cannot add voucher for archived employee".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn add_zamestnanec(&self, meno: &str, priezvisko: &str) -> Result<(), DbError> {
@@ -810,8 +832,10 @@ impl Database {
         }
 
         let conn = self.lock_conn()?;
-        if Self::employee_exists(&conn, meno, priezvisko, None)? {
-            return Err(DbError::AlreadyExists);
+        match Self::employee_exists(&conn, meno, priezvisko, None)? {
+            Some(true) => return Err(DbError::ArchivedExists),
+            Some(false) => return Err(DbError::AlreadyExists),
+            None => {}
         }
 
         conn.execute(
@@ -830,8 +854,10 @@ impl Database {
         }
 
         let conn = self.lock_conn()?;
-        if Self::employee_exists(&conn, meno, priezvisko, Some(id))? {
-            return Err(DbError::AlreadyExists);
+        match Self::employee_exists(&conn, meno, priezvisko, Some(id))? {
+            Some(true) => return Err(DbError::ArchivedExists),
+            Some(false) => return Err(DbError::AlreadyExists),
+            None => {}
         }
 
         let affected = conn.execute(
@@ -844,8 +870,54 @@ impl Database {
         Ok(())
     }
 
+    pub fn archive_zamestnanec(&self, id: i32) -> Result<(), DbError> {
+        let conn = self.lock_conn()?;
+        let affected = conn.execute(
+            "UPDATE Zamestnanci SET Archivovany = 1 WHERE ID = ?",
+            rusqlite::params![id],
+        )?;
+        if affected == 0 {
+            return Err(DbError::NotFound);
+        }
+        Ok(())
+    }
+
+    pub fn restore_zamestnanec(&self, id: i32) -> Result<(), DbError> {
+        let conn = self.lock_conn()?;
+        let affected = conn.execute(
+            "UPDATE Zamestnanci SET Archivovany = 0 WHERE ID = ?",
+            rusqlite::params![id],
+        )?;
+        if affected == 0 {
+            return Err(DbError::NotFound);
+        }
+        Ok(())
+    }
+
     pub fn remove_zamestnanec(&self, id: i32) -> Result<(), DbError> {
         let conn = self.lock_conn()?;
+        let exists: bool = conn
+            .query_row("SELECT 1 FROM Zamestnanci WHERE ID=?", [id], |_| Ok(true))
+            .map_err(DbError::from)
+            .or_else(|err| match err {
+                DbError::NotFound => Ok(false),
+                other => Err(other),
+            })?;
+        if !exists {
+            return Err(DbError::NotFound);
+        }
+
+        let voucher_count: i64 = conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM Doklady WHERE ZAM_ID = ?) + (SELECT COUNT(*) FROM SportDoklady WHERE ZAM_ID = ?)",
+            rusqlite::params![id, id],
+            |row| row.get(0),
+        )?;
+        if voucher_count > 0 {
+            return Err(DbError::Validation(
+                "Employee has vouchers and cannot be deleted; archive instead".into(),
+            ));
+        }
+
         let affected = conn.execute("DELETE FROM Zamestnanci WHERE ID=?", rusqlite::params![id])?;
         if affected == 0 {
             return Err(DbError::NotFound);
@@ -856,13 +928,18 @@ impl Database {
     pub fn get_zamestnanec(&self, id: i32) -> Result<Zamestnanec, DbError> {
         let conn = self.lock_conn()?;
         let row = conn.query_row(
-            "SELECT ID, Meno, Priezvisko FROM Zamestnanci WHERE ID=?",
+            "SELECT z.ID, z.Meno, z.Priezvisko, z.Archivovany,
+                    (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID) +
+                    (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID) AS DokladyCount
+             FROM Zamestnanci z WHERE z.ID=?",
             [id],
             |row| {
                 Ok(Zamestnanec {
                     id: row.get(0)?,
                     meno: row.get(1)?,
                     priezvisko: row.get(2)?,
+                    archivovany: row.get(3)?,
+                    doklady_count: row.get(4)?,
                 })
             },
         )?;
@@ -871,13 +948,20 @@ impl Database {
 
     pub fn get_zamestnanci(&self) -> Result<Vec<Zamestnanec>, DbError> {
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare("SELECT ID, Meno, Priezvisko FROM Zamestnanci")?;
+        let mut stmt = conn.prepare(
+            "SELECT z.ID, z.Meno, z.Priezvisko, z.Archivovany,
+                    (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID) +
+                    (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID) AS DokladyCount
+             FROM Zamestnanci z",
+        )?;
 
         let zamestnanci = stmt.query_map([], |row| {
             Ok(Zamestnanec {
                 id: row.get(0)?,
                 meno: row.get(1)?,
                 priezvisko: row.get(2)?,
+                archivovany: row.get(3)?,
+                doklady_count: row.get(4)?,
             })
         })?;
 
@@ -928,6 +1012,7 @@ impl Database {
 
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::ensure_employee_active(&tx, zam_id)?;
 
         let preplatene_cents = Self::compute_reimbursement_cents(
             &tx,
@@ -1093,6 +1178,7 @@ impl Database {
 
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::ensure_employee_active(&tx, zam_id)?;
         let preplatene_cents = Self::compute_reimbursement_cents(
             &tx,
             "SportDoklady",
@@ -1166,6 +1252,7 @@ impl Database {
 
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::ensure_employee_active(&tx, zam_id)?;
         let preplatene_cents = Self::compute_reimbursement_cents(
             &tx,
             "SportDoklady",

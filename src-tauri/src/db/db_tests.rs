@@ -78,7 +78,7 @@ fn insert_raw_sport_doklad(
 }
 
 #[test]
-fn employee_crud_trimming_duplicates_and_cascade_delete() {
+fn employee_crud_trimming_duplicates_archive_restore_and_safe_delete() {
     let db = test_db();
 
     db.add_zamestnanec("  Ján ", " Novák  ").unwrap();
@@ -86,6 +86,8 @@ fn employee_crud_trimming_duplicates_and_cascade_delete() {
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].meno, "Ján");
     assert_eq!(list[0].priezvisko, "Novák");
+    assert_eq!(list[0].archivovany, 0);
+    assert_eq!(list[0].doklady_count, 0);
     let zam_id = list[0].id;
 
     // Case-insensitive & trimmed duplicate check
@@ -99,7 +101,7 @@ fn employee_crud_trimming_duplicates_and_cascade_delete() {
         DbError::Validation(_)
     ));
 
-    // Add second employee and test edit duplicate prevention
+    // Add second employee and test edit duplicate prevention + empty delete
     db.add_zamestnanec("Peter", "Hronec").unwrap();
     let second_id = db
         .get_zamestnanci()
@@ -114,14 +116,29 @@ fn employee_crud_trimming_duplicates_and_cascade_delete() {
         DbError::AlreadyExists
     ));
 
+    // Deleting an employee with 0 vouchers succeeds
+    db.remove_zamestnanec(second_id).unwrap();
+    assert!(matches!(
+        db.get_zamestnanec(second_id).unwrap_err(),
+        DbError::NotFound
+    ));
+
     // Editing own name to same/cased variant succeeds
     db.edit_zamestnanec(zam_id, "Ján", "Novák-Updated").unwrap();
     let fetched = db.get_zamestnanec(zam_id).unwrap();
     assert_eq!(fetched.priezvisko, "Novák-Updated");
 
-    // Edit/remove missing ID returns NotFound
+    // Edit/archive/restore/remove missing ID returns NotFound
     assert!(matches!(
         db.edit_zamestnanec(9999, "A", "B").unwrap_err(),
+        DbError::NotFound
+    ));
+    assert!(matches!(
+        db.archive_zamestnanec(9999).unwrap_err(),
+        DbError::NotFound
+    ));
+    assert!(matches!(
+        db.restore_zamestnanec(9999).unwrap_err(),
         DbError::NotFound
     ));
     assert!(matches!(
@@ -129,11 +146,12 @@ fn employee_crud_trimming_duplicates_and_cascade_delete() {
         DbError::NotFound
     ));
 
-    // Add vouchers to verify ON DELETE CASCADE
-    db.add_doklad(100.0, "-", "Schválené", "", 2025, zam_id).unwrap();
+    // Add vouchers and verify deleting an employee with vouchers is rejected
+    db.add_doklad(100.0, "2025-05-01", "Schválené", "", 2025, zam_id)
+        .unwrap();
     db.add_sport_doklad(
-        100.0,
-        "-",
+        200.0,
+        "2025-05-02",
         "Schválené",
         "",
         2025,
@@ -149,17 +167,67 @@ fn employee_crud_trimming_duplicates_and_cascade_delete() {
     )
     .unwrap();
 
+    let fetched_with_docs = db.get_zamestnanec(zam_id).unwrap();
+    assert_eq!(fetched_with_docs.doklady_count, 2);
+
+    assert!(matches!(
+        db.remove_zamestnanec(zam_id).unwrap_err(),
+        DbError::Validation(_)
+    ));
     assert_eq!(db.get_doklady(zam_id, 2025).unwrap().len(), 1);
     assert_eq!(db.get_sport_doklady(zam_id, 2025).unwrap().len(), 1);
 
-    db.remove_zamestnanec(zam_id).unwrap();
+    // Archiving preserves vouchers & report totals, blocks new vouchers, and triggers ArchivedExists on duplicate
+    db.archive_zamestnanec(zam_id).unwrap();
+    assert_eq!(db.get_zamestnanec(zam_id).unwrap().archivovany, 1);
+
+    let doklady_report = db.get_yearly_doklady_report(2025).unwrap();
+    assert_eq!(doklady_report.len(), 1);
+    assert!(approx_eq(doklady_report[0].total_preplatene, 55.0));
+
+    let sport_report = db.get_yearly_sport_report(2025).unwrap();
+    assert_eq!(sport_report.len(), 1);
+    assert!(approx_eq(sport_report[0].total_preplatene, 110.0));
 
     assert!(matches!(
-        db.get_zamestnanec(zam_id).unwrap_err(),
-        DbError::NotFound
+        db.add_doklad(50.0, "-", "Čakajúce", "", 2025, zam_id)
+            .unwrap_err(),
+        DbError::Validation(_)
     ));
-    assert!(db.get_doklady(zam_id, 2025).unwrap().is_empty());
-    assert!(db.get_sport_doklady(zam_id, 2025).unwrap().is_empty());
+    assert!(matches!(
+        db.add_sport_doklad(
+            50.0,
+            "-",
+            "Čakajúce",
+            "",
+            2025,
+            zam_id,
+            "Dieťa",
+            "Test",
+            "2015-01-01",
+            "Klub",
+            "2025-01-01",
+            "2025-06-01",
+            1,
+            1
+        )
+        .unwrap_err(),
+        DbError::Validation(_)
+    ));
+
+    let archived_dup_err = db.add_zamestnanec("ján", "novák-updated").unwrap_err();
+    assert!(matches!(archived_dup_err, DbError::ArchivedExists));
+    assert_eq!(
+        archived_dup_err.to_string(),
+        "Employee already exists in archive"
+    );
+
+    // Restoring reactivates employee and allows new vouchers
+    db.restore_zamestnanec(zam_id).unwrap();
+    assert_eq!(db.get_zamestnanec(zam_id).unwrap().archivovany, 0);
+    db.add_doklad(100.0, "-", "Čakajúce", "", 2025, zam_id)
+        .unwrap();
+    assert_eq!(db.get_doklady(zam_id, 2025).unwrap().len(), 2);
 }
 
 #[test]
@@ -586,6 +654,8 @@ fn database_new_creates_pre_migration_backup_on_v1_upgrade_and_skips_when_curren
         let db = Database::new(legacy_db_path.clone()).unwrap();
         let zams = db.get_zamestnanci().unwrap();
         assert_eq!(zams.len(), 1);
+        assert_eq!(zams[0].archivovany, 0);
+        assert_eq!(zams[0].doklady_count, 2);
         let docs = db.get_doklady(zams[0].id, 2025).unwrap();
         assert_eq!(docs.len(), 1);
         assert_eq!(docs[0].datum, "-");

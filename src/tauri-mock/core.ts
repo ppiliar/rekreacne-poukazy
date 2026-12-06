@@ -150,6 +150,17 @@ function buildReportRows<T extends { ZAM_ID: number; Rok: number; Schvalene: App
     .sort((a, b) => a.Priezvisko.localeCompare(b.Priezvisko, 'sk') || a.Meno.localeCompare(b.Meno, 'sk'))
 }
 
+function withEmployeeMeta(z: Zamestnanec): Zamestnanec {
+  const dokladyCount =
+    doklady.filter(d => d.ZAM_ID === z.ID).length +
+    sportDoklady.filter(d => d.ZAM_ID === z.ID).length
+  return {
+    ...z,
+    Archivovany: z.Archivovany ?? 0,
+    DokladyCount: dokladyCount
+  }
+}
+
 export async function invoke<T = unknown>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   switch (command) {
     case 'init_db': {
@@ -159,7 +170,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
 
     case 'get_zamestnanci': {
       if (!initialized) throw 'Database not initialized'
-      return zamestnanci.map(z => ({ ...z })) as T
+      return zamestnanci.map(withEmployeeMeta) as T
     }
 
     case 'get_zamestnanec': {
@@ -167,7 +178,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       const id = Number(args.id)
       const target = zamestnanci.find(z => z.ID === id)
       if (!target) throw 'Record not found'
-      return { ...target } as T
+      return withEmployeeMeta(target) as T
     }
 
     case 'get_zamestnanci_report': {
@@ -209,7 +220,9 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       if (!initialized) throw 'Database not initialized'
 
       const zamId = Number(args.zamId)
-      if (!zamestnanci.some(z => z.ID === zamId)) throw 'Foreign key constraint failed'
+      const emp = zamestnanci.find(z => z.ID === zamId)
+      if (!emp) throw 'Foreign key constraint failed'
+      if ((emp.Archivovany ?? 0) !== 0) throw 'Cannot add voucher for archived employee'
 
       const rok = validateRok(args.rok)
       const suma = validateSuma(args.suma)
@@ -290,7 +303,9 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       if (!initialized) throw 'Database not initialized'
 
       const zamId = Number(args.zamId)
-      if (!zamestnanci.some(z => z.ID === zamId)) throw 'Foreign key constraint failed'
+      const emp = zamestnanci.find(z => z.ID === zamId)
+      if (!emp) throw 'Foreign key constraint failed'
+      if ((emp.Archivovany ?? 0) !== 0) throw 'Cannot add voucher for archived employee'
 
       const rok = validateRok(args.rok)
       const suma = validateSuma(args.suma)
@@ -421,13 +436,33 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
 
       if (!meno || !priezvisko) throw 'Name and surname are required'
 
-      const exists = zamestnanci.some(
+      const existing = zamestnanci.find(
         z => z.Meno.toLowerCase() === meno.toLowerCase() && z.Priezvisko.toLowerCase() === priezvisko.toLowerCase()
       )
-      if (exists) throw 'Employee already exists'
+      if (existing) {
+        throw (existing.Archivovany ?? 0) !== 0 ? 'Employee already exists in archive' : 'Employee already exists'
+      }
 
-      const newEmp: Zamestnanec = { ID: nextEmployeeId++, Meno: meno, Priezvisko: priezvisko }
+      const newEmp: Zamestnanec = { ID: nextEmployeeId++, Meno: meno, Priezvisko: priezvisko, Archivovany: 0 }
       zamestnanci.push(newEmp)
+      return null as T
+    }
+
+    case 'archive_zamestnanec': {
+      if (!initialized) throw 'Database not initialized'
+      const id = Number(args.id)
+      const target = zamestnanci.find(z => z.ID === id)
+      if (!target) throw 'Record not found'
+      target.Archivovany = 1
+      return null as T
+    }
+
+    case 'restore_zamestnanec': {
+      if (!initialized) throw 'Database not initialized'
+      const id = Number(args.id)
+      const target = zamestnanci.find(z => z.ID === id)
+      if (!target) throw 'Record not found'
+      target.Archivovany = 0
       return null as T
     }
 
@@ -436,14 +471,13 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       const id = Number(args.id)
       const idx = zamestnanci.findIndex(z => z.ID === id)
       if (idx < 0) throw 'Record not found'
-      zamestnanci.splice(idx, 1)
 
-      for (let i = doklady.length - 1; i >= 0; i--) {
-        if (doklady[i].ZAM_ID === id) doklady.splice(i, 1)
+      const hasVouchers = doklady.some(d => d.ZAM_ID === id) || sportDoklady.some(d => d.ZAM_ID === id)
+      if (hasVouchers) {
+        throw 'Employee has vouchers and cannot be deleted; archive instead'
       }
-      for (let i = sportDoklady.length - 1; i >= 0; i--) {
-        if (sportDoklady[i].ZAM_ID === id) sportDoklady.splice(i, 1)
-      }
+
+      zamestnanci.splice(idx, 1)
       return null as T
     }
 
@@ -457,10 +491,12 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       const priezvisko = normalizeString(args.priezvisko)
       if (!meno || !priezvisko) throw 'Name and surname are required'
 
-      const exists = zamestnanci.some(
+      const existing = zamestnanci.find(
         z => z.ID !== id && z.Meno.toLowerCase() === meno.toLowerCase() && z.Priezvisko.toLowerCase() === priezvisko.toLowerCase()
       )
-      if (exists) throw 'Employee already exists'
+      if (existing) {
+        throw (existing.Archivovany ?? 0) !== 0 ? 'Employee already exists in archive' : 'Employee already exists'
+      }
 
       target.Meno = meno
       target.Priezvisko = priezvisko

@@ -188,3 +188,51 @@ test('sport doklady remaining is correct across multiple approved entries', asyn
     await expect(main.getByText(note)).toHaveCount(0)
   }
 })
+
+test('archive preserves vouchers and report totals and supports restore', async ({ page }) => {
+  await page.goto('/')
+
+  await page.getByRole('button', { name: 'Pridať zamestnanca' }).click()
+  await page.getByLabel('Meno').fill('Archiv')
+  await page.getByLabel('Priezvisko').fill('Tester')
+  await page.getByRole('button', { name: 'Pridať' }).click()
+
+  const row = page.locator('tr', { hasText: 'Tester' })
+  await row.locator('.row-actions button').nth(0).click()
+
+  await page.getByRole('button', { name: 'Pridať doklad' }).click()
+  await page.locator('#suma input, input#suma').first().fill('100')
+  await page.locator('#poznamka').fill('Archived Voucher')
+  await selectDropdownOption(page, '#schvalene', 'Schválené')
+  await page.getByRole('button', { name: 'Pridať' }).click()
+  await expect(page.locator('main').getByText('Archived Voucher')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Späť' }).click()
+
+  // Employee with vouchers cannot be deleted, only archived
+  const rowWithVoucher = page.locator('tr', { hasText: 'Tester' })
+  await expect(rowWithVoucher.getByRole('button', { name: 'Odstrániť zamestnanca' })).toHaveCount(0)
+  await rowWithVoucher.getByRole('button', { name: 'Archivovať zamestnanca' }).click()
+  await page.getByRole('button', { name: 'Archivovať' }).click()
+
+  // Hidden from active list, present in archived filter
+  await expect(page.locator('tr', { hasText: 'Tester' })).toHaveCount(0)
+  await page.getByRole('button', { name: /Archivovaní/ }).click()
+  await expect(page.locator('tr', { hasText: 'Tester' })).toBeVisible()
+
+  // Report still includes the archived employee's paid voucher
+  await page.getByRole('button', { name: 'Reporty' }).click()
+  await expect(page.locator('main')).toContainText('Tester')
+  await expect(page.locator('main')).toContainText('55,00 €')
+
+  // Restore employee and verify voucher is intact
+  await page.getByRole('button', { name: 'Späť' }).click()
+  await page.getByRole('button', { name: /Archivovaní/ }).click()
+  await page.locator('tr', { hasText: 'Tester' }).getByRole('button', { name: 'Obnoviť zamestnanca' }).click()
+
+  await page.getByRole('button', { name: /Aktívni/ }).click()
+  const restoredRow = page.locator('tr', { hasText: 'Tester' })
+  await expect(restoredRow).toBeVisible()
+  await restoredRow.locator('.row-actions button').nth(0).click()
+  await expect(page.locator('main').getByText('Archived Voucher')).toBeVisible()
+})

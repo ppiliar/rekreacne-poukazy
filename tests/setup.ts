@@ -1,3 +1,10 @@
+import { afterEach } from 'vitest'
+import { cleanup } from '@testing-library/react'
+
+afterEach(() => {
+  cleanup()
+})
+
 // matchMedia is used for theme initialization
 if (!window.matchMedia) {
   window.matchMedia = (): MediaQueryList => ({
@@ -12,12 +19,27 @@ if (!window.matchMedia) {
   })
 }
 
-// Some PrimeVue components use ResizeObserver
+// Some Radix UI components use ResizeObserver and PointerCapture / scrollIntoView
 if (!globalThis.ResizeObserver) {
   globalThis.ResizeObserver = class {
     observe() {}
     unobserve() {}
     disconnect() {}
+  }
+}
+
+if (typeof Element !== 'undefined') {
+  if (!Element.prototype.hasPointerCapture) {
+    Element.prototype.hasPointerCapture = () => false
+  }
+  if (!Element.prototype.releasePointerCapture) {
+    Element.prototype.releasePointerCapture = () => {}
+  }
+  if (!Element.prototype.setPointerCapture) {
+    Element.prototype.setPointerCapture = () => {}
+  }
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = () => {}
   }
 }
 
