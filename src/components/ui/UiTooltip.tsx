@@ -8,6 +8,10 @@ export interface UiTooltipProps {
 }
 
 export function UiTooltip({ text, side = 'top', children }: UiTooltipProps) {
+  if (!text || !text.trim()) {
+    return <>{children}</>
+  }
+
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Tooltip } from 'radix-ui'
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke } from '@tauri-apps/api/core'
 import { AppProvider } from '../src/context/AppContext'
 import { DokladyEdit } from '../src/components/DokladyEdit'
+import { confirmService, resetConfirm } from '../src/utils/confirm'
 import { resetToasts, toastService } from '../src/utils/toast'
 import type { DokladEditPayload, ViewName } from '../src/types/models'
 
@@ -38,6 +39,7 @@ describe('DokladyEdit', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetToasts()
+    resetConfirm()
   })
 
   test('loads doklad on mount, maps dash date to empty, and excludes current doc from cap calculation', async () => {
@@ -54,6 +56,9 @@ describe('DokladyEdit', () => {
           Rok: 2025,
           ZAM_ID: 10
         }
+      }
+      if (cmd === 'get_zamestnanec') {
+        return { ID: 10, Meno: 'Ján', Priezvisko: 'Novák', Archivovany: 0, DokladyCount: 3 }
       }
       if (cmd === 'get_doklady') {
         return [
@@ -91,6 +96,7 @@ describe('DokladyEdit', () => {
           ZAM_ID: 11
         }
       }
+      if (cmd === 'get_zamestnanec') return { ID: 11, Meno: 'A', Priezvisko: 'B', Archivovany: 0, DokladyCount: 1 }
       if (cmd === 'get_doklady') return []
       throw new Error(`unexpected invoke ${cmd}`)
     })
@@ -101,8 +107,9 @@ describe('DokladyEdit', () => {
     await waitFor(() => expect(datumInput.value).toBe('25.12.2024'))
   })
 
-  test('submit validates and calls update_doklad without client preplatene then navigates back', async () => {
+  test('submit validates, calls update_doklad, and prompts recalculation if siblings affected', async () => {
     const toastSpy = vi.spyOn(toastService, 'add')
+    const confirmSpy = vi.spyOn(confirmService, 'require')
     const onSwitch = vi.fn<(view: ViewName, data?: unknown) => void>()
 
     mockedInvoke.mockImplementation(async cmd => {
@@ -118,8 +125,13 @@ describe('DokladyEdit', () => {
           ZAM_ID: 10
         }
       }
+      if (cmd === 'get_zamestnanec') return { ID: 10, Meno: 'A', Priezvisko: 'B', Archivovany: 0, DokladyCount: 2 }
       if (cmd === 'get_doklady') return []
       if (cmd === 'update_doklad') return null
+      if (cmd === 'preview_recalculate_year') {
+        return { affectedCount: 1, currentTotal: 110, recalculatedTotal: 165 }
+      }
+      if (cmd === 'recalculate_year_vouchers') return 1
       throw new Error(`unexpected invoke ${cmd}`)
     })
 
@@ -156,6 +168,46 @@ describe('DokladyEdit', () => {
         rok: 2025
       })
     )
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      await confirmSpy.mock.calls[0][0].accept?.()
+    })
+    expect(mockedInvoke).toHaveBeenCalledWith('recalculate_year_vouchers', {
+      kind: 'doklady',
+      zamId: 10,
+      rok: 2025
+    })
     expect(onSwitch).toHaveBeenCalledWith('Doklady', 10)
+  })
+
+  test('locks form with error panel on load failure and locks inputs for archived employee', async () => {
+    mockedInvoke.mockRejectedValueOnce('Záznam nebol nájdený.')
+
+    renderDokladyEdit({ zamId: 10, dokladId: 7 })
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Uložiť' })).toBeNull()
+
+    // Retry loads an archived employee's voucher -> form stays disabled
+    mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_doklad') {
+        return {
+          ID: 7,
+          Suma: 100,
+          Preplatene: 55,
+          Datum: '2025-01-02',
+          Schvalene: 'Čakajúce',
+          Poznamka: '',
+          Rok: 2025,
+          ZAM_ID: 10
+        }
+      }
+      if (cmd === 'get_zamestnanec') return { ID: 10, Meno: 'A', Priezvisko: 'B', Archivovany: 1, DokladyCount: 1 }
+      if (cmd === 'get_doklady') return []
+      throw new Error(`unexpected invoke ${cmd}`)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Skúsiť znova' }))
+    expect(await screen.findByRole('status')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Uložiť' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })

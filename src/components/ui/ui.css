@@ -69,21 +69,27 @@
 }
 
 .ui-btn--info {
-  background: var(--ui-info);
-  color: #ffffff;
+  background: var(--ui-btn-info-bg);
+  color: var(--ui-btn-info-text);
+}
+.ui-btn--info:not(:disabled):hover {
+  background: var(--ui-btn-info-hover);
 }
 
 .ui-btn--warn {
-  background: var(--ui-warn);
-  color: #ffffff;
+  background: var(--ui-btn-warn-bg);
+  color: var(--ui-btn-warn-text);
+}
+.ui-btn--warn:not(:disabled):hover {
+  background: var(--ui-btn-warn-hover);
 }
 
 .ui-btn--danger {
-  background: var(--ui-danger);
-  color: #ffffff;
+  background: var(--ui-btn-danger-bg);
+  color: var(--ui-btn-danger-text);
 }
 .ui-btn--danger:not(:disabled):hover {
-  background: var(--ui-danger-hover);
+  background: var(--ui-btn-danger-hover);
 }
 
 .ui-btn--outlined {
@@ -105,6 +111,22 @@
 }
 .ui-btn--outlined.ui-btn--secondary:not(:disabled):hover {
   background: var(--ui-surface-hover);
+}
+
+.ui-btn--outlined.ui-btn--info {
+  color: var(--ui-info);
+  border-color: var(--ui-info);
+}
+.ui-btn--outlined.ui-btn--info:not(:disabled):hover {
+  background: var(--ui-info-soft);
+}
+
+.ui-btn--outlined.ui-btn--warn {
+  color: var(--ui-warn);
+  border-color: var(--ui-warn);
+}
+.ui-btn--outlined.ui-btn--warn:not(:disabled):hover {
+  background: var(--ui-warn-soft);
 }
 
 .ui-btn--outlined.ui-btn--danger {
@@ -174,6 +196,11 @@
 .ui-textarea {
   resize: vertical;
   min-height: 72px;
+}
+
+.ui-textarea--auto {
+  resize: none;
+  overflow-y: hidden;
 }
 
 .ui-input-group .ui-input.ui-number-input--solo {
@@ -319,7 +346,7 @@
 :root[data-theme="dark"] .ui-tooltip {
   background: #27272a;
   color: #f4f4f5;
-  border: 1px solid var(--ui-border-strong);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--ui-border-strong);
 }
 
 .ui-tooltip-arrow {
@@ -344,6 +371,7 @@
 .ui-dropdown-item {
   display: flex;
   align-items: center;
+  gap: 8px;
   padding: 8px 12px;
   border-radius: 4px;
   font-size: 14px;
@@ -354,6 +382,36 @@
 
 .ui-dropdown-item[data-highlighted] {
   background: var(--ui-surface-hover);
+}
+
+.ui-dropdown-item[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ui-dropdown-item--destructive {
+  color: var(--ui-danger);
+}
+
+.ui-dropdown-item--destructive[data-highlighted] {
+  background: var(--ui-danger-soft);
+}
+
+.ui-dropdown-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ui-dropdown-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.ui-dropdown-separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--ui-border);
 }
 
 .ui-select-trigger {
@@ -397,7 +455,7 @@
 .ui-select-content {
   z-index: 9993;
   min-width: var(--radix-select-trigger-width);
-  max-height: 260px;
+  max-height: min(260px, var(--radix-select-content-available-height, 260px));
   border-radius: var(--app-radius);
   border: 1px solid var(--ui-border-strong);
   background: var(--ui-surface-elevated);
@@ -408,7 +466,7 @@
 
 .ui-select-viewport {
   padding: 4px;
-  max-height: 258px;
+  max-height: inherit;
   overflow-y: auto;
 }
 
@@ -493,6 +551,11 @@
   color: var(--ui-text);
 }
 
+.ui-datepicker-clear:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
+}
+
 .ui-datepicker-clear-icon {
   width: 14px;
   height: 14px;
@@ -517,6 +580,11 @@
 .ui-datepicker-trigger:not(:disabled):hover {
   background: var(--ui-surface-hover);
   color: var(--ui-text);
+}
+
+.ui-datepicker-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
 }
 
 .ui-datepicker-trigger:disabled {
@@ -565,8 +633,21 @@
   cursor: pointer;
 }
 
-.ui-calendar-nav-btn:hover {
+.ui-calendar-nav-btn:hover:not(:disabled) {
   background: var(--ui-surface-hover);
+}
+
+.ui-calendar-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ui-calendar-nav-btn:focus-visible,
+.ui-calendar-select:focus-visible,
+.ui-calendar-day:focus-visible,
+.ui-calendar-footer-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
 }
 
 .ui-calendar-nav-icon {
@@ -713,6 +794,9 @@
 }
 
 .ui-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   background: var(--ui-surface-muted);
   color: var(--ui-text);
   font-weight: 600;
@@ -749,6 +833,11 @@
   cursor: pointer;
 }
 
+.ui-th-btn:focus-visible {
+  outline: none;
+  box-shadow: inset var(--ui-focus-ring);
+}
+
 .ui-th-btn--right {
   justify-content: flex-end;
 }
@@ -769,6 +858,10 @@
 
 .ui-tr:hover {
   background: var(--ui-surface-hover);
+}
+
+.ui-tr--clickable {
+  cursor: pointer;
 }
 
 .ui-td-empty {
@@ -819,13 +912,17 @@
 
 .ui-toast-viewport {
   position: fixed;
-  top: 16px;
+  top: auto;
+  bottom: 16px;
   right: 16px;
   z-index: 9999;
   display: flex;
   flex-direction: column;
   gap: 10px;
   width: min(360px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  pointer-events: auto;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -836,7 +933,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   padding: 12px 14px;
   border-radius: var(--app-radius);
   border: 1px solid var(--ui-border-strong);
@@ -844,6 +941,29 @@
   background: var(--ui-surface-elevated);
   color: var(--ui-text);
   box-shadow: var(--ui-shadow-md);
+}
+
+.ui-toast-icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+.ui-toast-icon--success {
+  color: var(--ui-success);
+}
+
+.ui-toast-icon--info {
+  color: var(--ui-info);
+}
+
+.ui-toast-icon--warn {
+  color: var(--ui-warn);
+}
+
+.ui-toast-icon--error {
+  color: var(--ui-danger);
 }
 
 .ui-toast--success {
@@ -863,6 +983,7 @@
 }
 
 .ui-toast-body {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -900,6 +1021,11 @@
 .ui-toast-close:hover {
   background: var(--ui-surface-hover);
   color: var(--ui-text);
+}
+
+.ui-toast-close:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
 }
 
 .ui-toast-close-icon {

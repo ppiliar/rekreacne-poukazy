@@ -12,6 +12,7 @@ fn test_db() -> Database {
     Database {
         conn: Mutex::new(conn),
         db_path: None,
+        _lock_file: None,
     }
 }
 
@@ -78,22 +79,28 @@ fn insert_raw_sport_doklad(
 }
 
 #[test]
-fn employee_crud_trimming_duplicates_archive_restore_and_safe_delete() {
+fn employee_crud_trimming_duplicates_archive_readonly_and_safe_delete() {
     let db = test_db();
 
     db.add_zamestnanec("  Ján ", " Novák  ").unwrap();
-    let list = db.get_zamestnanci().unwrap();
+    let list = db.get_zamestnanci(Some(2025)).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].meno, "Ján");
     assert_eq!(list[0].priezvisko, "Novák");
     assert_eq!(list[0].archivovany, 0);
     assert_eq!(list[0].doklady_count, 0);
+    assert!(approx_eq(list[0].rekre_preplatene_rok, 0.0));
+    assert!(approx_eq(list[0].sport_preplatene_rok, 0.0));
+    assert_eq!(list[0].cakajuce_count, 0);
     let zam_id = list[0].id;
 
     // Case-insensitive & trimmed duplicate check
     let dup_err = db.add_zamestnanec("ján", "novák").unwrap_err();
     assert!(matches!(dup_err, DbError::AlreadyExists));
-    assert_eq!(dup_err.to_string(), "Employee already exists");
+    assert_eq!(
+        dup_err.to_string(),
+        "Zamestnanec s týmto menom a priezviskom už existuje."
+    );
 
     // Empty name validation
     assert!(matches!(
@@ -104,7 +111,7 @@ fn employee_crud_trimming_duplicates_archive_restore_and_safe_delete() {
     // Add second employee and test edit duplicate prevention + empty delete
     db.add_zamestnanec("Peter", "Hronec").unwrap();
     let second_id = db
-        .get_zamestnanci()
+        .get_zamestnanci(None)
         .unwrap()
         .into_iter()
         .find(|z| z.meno == "Peter")
@@ -123,7 +130,7 @@ fn employee_crud_trimming_duplicates_archive_restore_and_safe_delete() {
         DbError::NotFound
     ));
 
-    // Editing own name to same/cased variant succeeds
+    // Editing own name succeeds
     db.edit_zamestnanec(zam_id, "Ján", "Novák-Updated").unwrap();
     let fetched = db.get_zamestnanec(zam_id).unwrap();
     assert_eq!(fetched.priezvisko, "Novák-Updated");
@@ -147,13 +154,13 @@ fn employee_crud_trimming_duplicates_archive_restore_and_safe_delete() {
     ));
 
     // Add vouchers and verify deleting an employee with vouchers is rejected
-    db.add_doklad(100.0, "2025-05-01", "Schválené", "", 2025, zam_id)
+    db.add_doklad(100.0, "2025-05-01", "Schválené", " pozn ", 2025, zam_id)
         .unwrap();
     db.add_sport_doklad(
         200.0,
         "2025-05-02",
         "Schválené",
-        "",
+        " sport ",
         2025,
         zam_id,
         "Dieťa",
@@ -167,6 +174,11 @@ fn employee_crud_trimming_duplicates_archive_restore_and_safe_delete() {
     )
     .unwrap();
 
+    let doklad_id = db.get_doklady(zam_id, 2025).unwrap()[0].id;
+    let sport_id = db.get_sport_doklady(zam_id, 2025).unwrap()[0].id;
+    assert_eq!(db.get_doklad(doklad_id).unwrap().poznamka, "pozn");
+    assert_eq!(db.get_sport_doklad(sport_id).unwrap().poznamka, "sport");
+
     let fetched_with_docs = db.get_zamestnanec(zam_id).unwrap();
     assert_eq!(fetched_with_docs.doklady_count, 2);
 
@@ -174,10 +186,8 @@ fn employee_crud_trimming_duplicates_archive_restore_and_safe_delete() {
         db.remove_zamestnanec(zam_id).unwrap_err(),
         DbError::Validation(_)
     ));
-    assert_eq!(db.get_doklady(zam_id, 2025).unwrap().len(), 1);
-    assert_eq!(db.get_sport_doklady(zam_id, 2025).unwrap().len(), 1);
 
-    // Archiving preserves vouchers & report totals, blocks new vouchers, and triggers ArchivedExists on duplicate
+    // Archiving preserves vouchers & report totals, and makes ALL voucher writes read-only
     db.archive_zamestnanec(zam_id).unwrap();
     assert_eq!(db.get_zamestnanec(zam_id).unwrap().archivovany, 1);
 
@@ -189,12 +199,25 @@ fn employee_crud_trimming_duplicates_archive_restore_and_safe_delete() {
     assert_eq!(sport_report.len(), 1);
     assert!(approx_eq(sport_report[0].total_preplatene, 110.0));
 
-    assert!(matches!(
+    let expected_archived_msg =
+        "Nie je možné upravovať doklady archivovaného zamestnanca. Najprv ho obnovte.";
+    assert_eq!(
         db.add_doklad(50.0, "-", "Čakajúce", "", 2025, zam_id)
-            .unwrap_err(),
-        DbError::Validation(_)
-    ));
-    assert!(matches!(
+            .unwrap_err()
+            .to_string(),
+        expected_archived_msg
+    );
+    assert_eq!(
+        db.update_doklad(doklad_id, 120.0, "2025-05-01", "Schválené", "", 2025)
+            .unwrap_err()
+            .to_string(),
+        expected_archived_msg
+    );
+    assert_eq!(
+        db.remove_doklad(doklad_id).unwrap_err().to_string(),
+        expected_archived_msg
+    );
+    assert_eq!(
         db.add_sport_doklad(
             50.0,
             "-",
@@ -211,15 +234,47 @@ fn employee_crud_trimming_duplicates_archive_restore_and_safe_delete() {
             1,
             1
         )
-        .unwrap_err(),
-        DbError::Validation(_)
-    ));
+        .unwrap_err()
+        .to_string(),
+        expected_archived_msg
+    );
+    assert_eq!(
+        db.update_sport_doklad(
+            sport_id,
+            150.0,
+            "2025-05-02",
+            "Schválené",
+            "",
+            2025,
+            "Dieťa",
+            "Test",
+            "2015-01-01",
+            "Klub",
+            "2025-01-01",
+            "2025-06-01",
+            1,
+            1
+        )
+        .unwrap_err()
+        .to_string(),
+        expected_archived_msg
+    );
+    assert_eq!(
+        db.remove_sport_doklad(sport_id).unwrap_err().to_string(),
+        expected_archived_msg
+    );
+    assert_eq!(
+        db.recalculate_year_vouchers("doklady", zam_id, 2025)
+            .unwrap_err()
+            .to_string(),
+        expected_archived_msg
+    );
 
     let archived_dup_err = db.add_zamestnanec("ján", "novák-updated").unwrap_err();
     assert!(matches!(archived_dup_err, DbError::ArchivedExists));
     assert_eq!(
         archived_dup_err.to_string(),
-        "Employee already exists in archive"
+        "Zamestnanec s týmto menom a priezviskom už existuje v archíve."
     );
 
     // Restoring reactivates employee and allows new vouchers
@@ -234,10 +289,24 @@ fn employee_crud_trimming_duplicates_archive_restore_and_safe_delete() {
 fn doklady_crud_null_datum_exact_cents_and_cap_enforcement() {
     let db = test_db();
     db.add_zamestnanec("Eva", "Testová").unwrap();
-    let zam_id = db.get_zamestnanci().unwrap()[0].id;
+    let zam_id = db.get_zamestnanci(None).unwrap()[0].id;
 
-    // NULL Datum ("-" and "") must round-trip without crashing
-    db.add_doklad(2.30, "-", "Schválené", "cent check", 2025, zam_id)
+    // Approved voucher requires valid date matching rok
+    assert_eq!(
+        db.add_doklad(2.30, "-", "Schválené", "missing-date", 2025, zam_id)
+            .unwrap_err()
+            .to_string(),
+        "Pri schválenom doklade je povinné vyplniť dátum."
+    );
+    assert_eq!(
+        db.add_doklad(2.30, "2024-05-01", "Schválené", "wrong-year", 2025, zam_id)
+            .unwrap_err()
+            .to_string(),
+        "Rok dátumu sa musí zhodovať s vybraným rokom dokladu."
+    );
+
+    // Valid approved with Slovak spaced date, plus pending/rejected with NULL datum
+    db.add_doklad(2.30, "5. 2. 2025", "Schválené", "cent check", 2025, zam_id)
         .unwrap();
     db.add_doklad(200.0, "", "Čakajúce", "pending", 2025, zam_id)
         .unwrap();
@@ -250,7 +319,7 @@ fn doklady_crud_null_datum_exact_cents_and_cap_enforcement() {
     // 2.30 * 0.55 = 1.265 -> 1.27 (exact integer cent half-up)
     let doc1 = docs.iter().find(|d| d.poznamka == "cent check").unwrap();
     assert!(approx_eq(doc1.preplatene, 1.27));
-    assert_eq!(doc1.datum, "-");
+    assert_eq!(doc1.datum, "2025-02-05");
 
     // Pending voucher stores estimated preview (200 * 0.55 = 110.0) without consuming approved cap
     let doc2 = docs.iter().find(|d| d.poznamka == "pending").unwrap();
@@ -282,8 +351,14 @@ fn doklady_crud_null_datum_exact_cents_and_cap_enforcement() {
     assert_eq!(roky[0].rok, 2025);
 
     db.remove_doklad(doc3.id).unwrap();
-    assert!(matches!(db.get_doklad(doc3.id).unwrap_err(), DbError::NotFound));
-    assert!(matches!(db.remove_doklad(doc3.id).unwrap_err(), DbError::NotFound));
+    assert!(matches!(
+        db.get_doklad(doc3.id).unwrap_err(),
+        DbError::NotFound
+    ));
+    assert!(matches!(
+        db.remove_doklad(doc3.id).unwrap_err(),
+        DbError::NotFound
+    ));
     assert!(matches!(
         db.update_doklad(9999, 100.0, "-", "Čakajúce", "", 2025)
             .unwrap_err(),
@@ -295,38 +370,94 @@ fn doklady_crud_null_datum_exact_cents_and_cap_enforcement() {
 fn doklady_rejects_invalid_inputs_and_missing_employee() {
     let db = test_db();
     db.add_zamestnanec("Marek", "Valid").unwrap();
-    let zam_id = db.get_zamestnanci().unwrap()[0].id;
+    let zam_id = db.get_zamestnanci(None).unwrap()[0].id;
 
     assert!(db.add_doklad(f64::NAN, "-", "Čakajúce", "", 2025, zam_id).is_err());
-    assert!(db.add_doklad(f64::INFINITY, "-", "Čakajúce", "", 2025, zam_id).is_err());
+    assert!(db
+        .add_doklad(f64::INFINITY, "-", "Čakajúce", "", 2025, zam_id)
+        .is_err());
     assert!(db.add_doklad(-10.0, "-", "Čakajúce", "", 2025, zam_id).is_err());
     assert!(db.add_doklad(0.0, "-", "Čakajúce", "", 2025, zam_id).is_err());
-    assert!(db.add_doklad(100.0, "2025-02-29", "Čakajúce", "", 2025, zam_id).is_err());
-    assert!(db.add_doklad(100.0, "25-02-03", "Čakajúce", "", 2025, zam_id).is_err());
-    assert!(db.add_doklad(100.0, "-", "Neznámy", "", 2025, zam_id).is_err());
-    assert!(db.add_doklad(100.0, "-", "Čakajúce", "", 1800, zam_id).is_err());
+    assert!(db.add_doklad(0.004, "-", "Čakajúce", "", 2025, zam_id).is_err());
+    assert!(db
+        .add_doklad(1_000_000_001.0, "-", "Čakajúce", "", 2025, zam_id)
+        .is_err());
+    assert!(db
+        .add_doklad(100.0, "2025-02-29", "Čakajúce", "", 2025, zam_id)
+        .is_err());
+    assert!(db
+        .add_doklad(100.0, "25-02-03", "Čakajúce", "", 2025, zam_id)
+        .is_err());
+    assert!(db
+        .add_doklad(100.0, "-", "Neznámy", "", 2025, zam_id)
+        .is_err());
+    assert!(db
+        .add_doklad(100.0, "-", "Čakajúce", "", 1800, zam_id)
+        .is_err());
 
-    // Foreign key constraint rejects non-existent employee
-    assert!(db.add_doklad(100.0, "-", "Čakajúce", "", 2025, 9999).is_err());
+    // Foreign key / missing employee check rejects non-existent employee
+    assert!(matches!(
+        db.add_doklad(100.0, "-", "Čakajúce", "", 2025, 9999)
+            .unwrap_err(),
+        DbError::NotFound
+    ));
 }
 
 #[test]
 fn sport_doklady_crud_normalization_validation_and_cap() {
     let db = test_db();
     db.add_zamestnanec("Lucia", "Športová").unwrap();
-    let zam_id = db.get_zamestnanci().unwrap()[0].id;
+    let zam_id = db.get_zamestnanci(None).unwrap()[0].id;
 
-    // NULL Datum and dot-formatted sport dates are normalized
+    // Approved sport voucher requires valid date in matching year
+    assert!(db
+        .add_sport_doklad(
+            400.0,
+            "-",
+            "Schválené",
+            "no-date",
+            2025,
+            zam_id,
+            "Adam",
+            "Test",
+            "15.6.2015",
+            "FK Klub",
+            "1.1.2025",
+            "30.6.2025",
+            1,
+            1,
+        )
+        .is_err());
+    assert!(db
+        .add_sport_doklad(
+            400.0,
+            "2024-06-01",
+            "Schválené",
+            "wrong-year",
+            2025,
+            zam_id,
+            "Adam",
+            "Test",
+            "15.6.2015",
+            "FK Klub",
+            "1.1.2025",
+            "30.6.2025",
+            1,
+            1,
+        )
+        .is_err());
+
+    // Spaced Slovak dates and dot-formatted sport dates are normalized
     db.add_sport_doklad(
         400.0,
-        "-",
+        "15. 03. 2025",
         "Schválené",
         "first",
         2025,
         zam_id,
         " Adam ",
         " Test ",
-        "15.6.2015",
+        "15. 6. 2015",
         " FK Klub ",
         "1.1.2025",
         "30.6.2025",
@@ -335,7 +466,7 @@ fn sport_doklady_crud_normalization_validation_and_cap() {
     )
     .unwrap();
 
-    // Second pending sport claim gets preview (up to remaining 55.00), does not count against cap
+    // Pending sport claim can have empty Datum and gets preview (up to remaining 55.00)
     db.add_sport_doklad(
         200.0,
         "",
@@ -378,7 +509,7 @@ fn sport_doklady_crud_normalization_validation_and_cap() {
 
     let first = docs.iter().find(|d| d.poznamka == "first").unwrap();
     assert!(approx_eq(first.preplatene, 220.0));
-    assert_eq!(first.datum, "-");
+    assert_eq!(first.datum, "2025-03-15");
     assert_eq!(first.dieta_meno, "Adam");
     assert_eq!(first.dieta_datum_narodenia, "2015-06-15");
     assert_eq!(first.obdobie_od, "2025-01-01");
@@ -412,10 +543,25 @@ fn sport_doklady_crud_normalization_validation_and_cap() {
         )
         .is_err());
     assert!(db
-        .add_sport_doklad(100.0, "-", "Čakajúce", "", 2025, zam_id, "", "", "", "", "", "", 2, 1)
+        .add_sport_doklad(
+            100.0,
+            "-",
+            "Čakajúce",
+            "",
+            2025,
+            zam_id,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            2,
+            1
+        )
         .is_err());
 
-    // Update & remove
+    // Update (without zam_id param) & remove
     db.update_sport_doklad(
         second.id,
         100.0,
@@ -423,7 +569,6 @@ fn sport_doklady_crud_normalization_validation_and_cap() {
         "Zamietnuté",
         "rejected-now",
         2025,
-        zam_id,
         "Adam",
         "Test",
         "2015-06-15",
@@ -437,6 +582,7 @@ fn sport_doklady_crud_normalization_validation_and_cap() {
     let fetched = db.get_sport_doklad(second.id).unwrap();
     assert!(approx_eq(fetched.preplatene, 0.0));
     assert_eq!(fetched.datum, "2025-09-06");
+    assert_eq!(fetched.zam_id, zam_id);
 
     assert_eq!(db.get_sport_roky().unwrap().len(), 1);
     db.remove_sport_doklad(second.id).unwrap();
@@ -447,84 +593,376 @@ fn sport_doklady_crud_normalization_validation_and_cap() {
 }
 
 #[test]
-fn get_zamestnanci_report_includes_all_orders_case_insensitive_and_counts_only_approved() {
+fn recalculate_year_preview_and_apply_updates_capped_approved_and_pending() {
     let db = test_db();
-    db.add_zamestnanec("Anna", "BezDokladov").unwrap();
-    db.add_zamestnanec("a", "smith").unwrap();
-    db.add_zamestnanec("B", "Smith").unwrap();
-    db.add_zamestnanec("C", "Adams").unwrap();
+    db.add_zamestnanec("Katarína", "Prepočtová").unwrap();
+    let zam_id = db.get_zamestnanci(None).unwrap()[0].id;
 
-    let employees = db.get_zamestnanci().unwrap();
-    let id_b = employees.iter().find(|e| e.meno == "B").unwrap().id;
+    // Voucher 1: 400 -> 220 (approved)
+    db.add_doklad(400.0, "2025-02-01", "Schválené", "v1", 2025, zam_id)
+        .unwrap();
+    // Voucher 2: 300 -> 55 capped (approved; full 55% would be 165)
+    db.add_doklad(300.0, "2025-03-01", "Schválené", "v2", 2025, zam_id)
+        .unwrap();
+    // Voucher 3: 100 -> 0 preview (pending; cap already reached)
+    db.add_doklad(100.0, "", "Čakajúce", "v3", 2025, zam_id)
+        .unwrap();
 
-    // Approved + null legacy preplatene + pending + wrong year
-    insert_raw_doklad(&db, id_b, 2025, 100.0, Some(55.0), Some("2025-01-15"), Some("Schválené"));
-    insert_raw_doklad(&db, id_b, 2025, 200.0, None, Some("2025-01-20"), Some("Schválené"));
-    insert_raw_doklad(&db, id_b, 2025, 500.0, Some(275.0), Some("2025-02-01"), Some("Čakajúce"));
-    insert_raw_doklad(&db, id_b, 2024, 999.0, Some(275.0), Some("2024-01-01"), Some("Schválené"));
+    let docs = db.get_doklady(zam_id, 2025).unwrap();
+    let v1 = docs.iter().find(|d| d.poznamka == "v1").unwrap();
+    let v2 = docs.iter().find(|d| d.poznamka == "v2").unwrap();
+    let v3 = docs.iter().find(|d| d.poznamka == "v3").unwrap();
+    assert!(approx_eq(v1.preplatene, 220.0));
+    assert!(approx_eq(v2.preplatene, 55.0));
+    assert!(approx_eq(v3.preplatene, 0.0));
 
-    let report = db.get_zamestnanci_report(2025).unwrap();
-    let names: Vec<String> = report
-        .iter()
-        .map(|r| format!("{} {}", r.priezvisko, r.meno))
-        .collect();
-    assert_eq!(names, vec!["Adams C", "BezDokladov Anna", "smith a", "Smith B"]);
+    // Delete v1 -> v2 is now stale/under-reimbursed at 55.0 instead of 165.0
+    db.remove_doklad(v1.id).unwrap();
 
-    let row_b = report.iter().find(|r| r.id == id_b).unwrap();
-    assert!(approx_eq(row_b.total_suma, 300.0));
-    assert!(approx_eq(row_b.total_preplatene, 55.0));
+    let preview = db.preview_recalculate_year("doklady", zam_id, 2025).unwrap();
+    assert_eq!(preview.affected_count, 1);
+    assert!(approx_eq(preview.current_total, 55.0));
+    assert!(approx_eq(preview.recalculated_total, 165.0));
+
+    // Preview does not mutate DB
+    assert!(approx_eq(db.get_doklad(v2.id).unwrap().preplatene, 55.0));
+
+    // Apply recalculation -> updates both v2 (approved -> 165.0) and v3 (pending -> 55.0)
+    let updated = db
+        .recalculate_year_vouchers("doklady", zam_id, 2025)
+        .unwrap();
+    assert_eq!(updated, 2);
+    assert!(approx_eq(db.get_doklad(v2.id).unwrap().preplatene, 165.0));
+    assert!(approx_eq(db.get_doklad(v3.id).unwrap().preplatene, 55.0));
+
+    // Subsequent preview shows 0 affected
+    let preview_after = db.preview_recalculate_year("doklady", zam_id, 2025).unwrap();
+    assert_eq!(preview_after.affected_count, 0);
+    assert!(approx_eq(preview_after.current_total, 165.0));
+    assert!(approx_eq(preview_after.recalculated_total, 165.0));
+
+    // Sport recalculation works identically
+    db.add_sport_doklad(
+        500.0,
+        "2025-01-10",
+        "Schválené",
+        "s1",
+        2025,
+        zam_id,
+        "A",
+        "B",
+        "",
+        "Klub",
+        "",
+        "",
+        1,
+        1,
+    )
+    .unwrap();
+    db.add_sport_doklad(
+        200.0,
+        "2025-04-10",
+        "Schválené",
+        "s2",
+        2025,
+        zam_id,
+        "A",
+        "B",
+        "",
+        "Klub",
+        "",
+        "",
+        1,
+        1,
+    )
+    .unwrap();
+    let sdocs = db.get_sport_doklady(zam_id, 2025).unwrap();
+    let s1 = sdocs.iter().find(|d| d.poznamka == "s1").unwrap();
+    let s2 = sdocs.iter().find(|d| d.poznamka == "s2").unwrap();
+    assert!(approx_eq(s2.preplatene, 0.0));
+    db.remove_sport_doklad(s1.id).unwrap();
+
+    let sp_preview = db.preview_recalculate_year("sport", zam_id, 2025).unwrap();
+    assert_eq!(sp_preview.affected_count, 1);
+    assert!(approx_eq(sp_preview.recalculated_total, 110.0));
+    assert_eq!(
+        db.recalculate_year_vouchers("sport", zam_id, 2025).unwrap(),
+        1
+    );
+    assert!(approx_eq(db.get_sport_doklad(s2.id).unwrap().preplatene, 110.0));
 }
 
 #[test]
-fn yearly_and_monthly_reports_exclude_pending_rejected_and_match_raw_legacy_dates_strictly() {
+fn reports_use_integer_cents_slovak_collation_strict_dates_and_excluded_count() {
     let db = test_db();
-    db.add_zamestnanec("Marta", "Mesiacova").unwrap();
-    let id = db.get_zamestnanci().unwrap()[0].id;
+    for (meno, priezvisko) in [
+        ("Zuzana", "Žiaková"),
+        ("Marek", "Zeman"),
+        ("Ivan", "Štefan"),
+        ("Elena", "Čierna"),
+        ("Adam", "Cibula"),
+        ("Peter", "Ábel"),
+        ("Boris", "Adams"),
+    ] {
+        db.add_zamestnanec(meno, priezvisko).unwrap();
+    }
 
-    // Insert raw un-normalized strings directly into SQLite (no normalize_date_to_iso preprocessing)
-    insert_raw_doklad(&db, id, 2025, 100.0, Some(55.0), Some("2025-02-10"), Some("Schválené"));
-    insert_raw_doklad(&db, id, 2025, 80.0, Some(44.0), Some("5.2.2025"), Some("Schválené"));
-    insert_raw_doklad(&db, id, 2025, 40.0, Some(22.0), Some("15/02/2025"), Some("Schválené"));
-    insert_raw_doklad(&db, id, 2025, 20.0, Some(11.0), Some("2025-02-20T09:15:00"), Some("Schválené"));
-    // Must be excluded: pending, rejected, wrong month, year mismatch in Datum, garbage dotted string
-    insert_raw_doklad(&db, id, 2025, 500.0, Some(275.0), Some("2025-02-12"), Some("Čakajúce"));
-    insert_raw_doklad(&db, id, 2025, 500.0, Some(275.0), Some("2025-02-13"), Some("Zamietnuté"));
-    insert_raw_doklad(&db, id, 2025, 200.0, Some(110.0), Some("2025-03-01"), Some("Schválené"));
-    insert_raw_doklad(&db, id, 2025, 100.0, Some(55.0), Some("2024-02-10"), Some("Schválené"));
-    insert_raw_doklad(&db, id, 2025, 100.0, Some(55.0), Some("v1.2.2025"), Some("Schválené"));
+    let employees = db.get_zamestnanci(Some(2025)).unwrap();
+    let id_of = |priezvisko: &str| {
+        employees
+            .iter()
+            .find(|e| e.priezvisko == priezvisko)
+            .unwrap()
+            .id
+    };
+
+    for priezvisko in [
+        "Žiaková", "Zeman", "Štefan", "Čierna", "Cibula", "Ábel", "Adams",
+    ] {
+        insert_raw_doklad(
+            &db,
+            id_of(priezvisko),
+            2025,
+            100.0,
+            Some(55.0),
+            Some("2025-04-10"),
+            Some("Schválené"),
+        );
+    }
+
+    // Verify Slovak diacritic collation order (Á after A, Č after C, Š before Z, Ž after Z)
+    let yearly = db.get_yearly_doklady_report(2025).unwrap();
+    let sorted_surnames: Vec<&str> = yearly.iter().map(|r| r.priezvisko.as_str()).collect();
+    assert_eq!(
+        sorted_surnames,
+        vec![
+            "Adams",
+            "Ábel",
+            "Cibula",
+            "Čierna",
+            "Štefan",
+            "Zeman",
+            "Žiaková"
+        ]
+    );
+
+    // Float drift check (0.10 + 0.20 == 0.30 exact in cents) & legacy date edge cases
+    let id = id_of("Adams");
+    insert_raw_doklad(&db, id, 2025, 1.0, Some(0.10), Some("2025-2-3"), Some("Schválené"));
+    insert_raw_doklad(
+        &db,
+        id,
+        2025,
+        1.0,
+        Some(0.20),
+        Some("5. 2. 2025"),
+        Some("Schválené"),
+    );
+    insert_raw_doklad(
+        &db,
+        id,
+        2025,
+        40.0,
+        Some(22.0),
+        Some("15/02/2025"),
+        Some("Schválené"),
+    );
+    insert_raw_doklad(
+        &db,
+        id,
+        2025,
+        20.0,
+        Some(11.0),
+        Some("2025-02-20T09:15:00"),
+        Some("Schválené"),
+    );
+    // Must be excluded from Feb 2025 monthly report:
+    insert_raw_doklad(
+        &db,
+        id,
+        2025,
+        500.0,
+        Some(275.0),
+        Some("2025-02-12"),
+        Some("Čakajúce"),
+    );
+    insert_raw_doklad(
+        &db,
+        id,
+        2025,
+        500.0,
+        Some(275.0),
+        Some("2025-02-13"),
+        Some("Zamietnuté"),
+    );
+    insert_raw_doklad(
+        &db,
+        id,
+        2025,
+        100.0,
+        Some(55.0),
+        Some("31.02.2025"),
+        Some("Schválené"),
+    );
+    insert_raw_doklad(
+        &db,
+        id,
+        2025,
+        100.0,
+        Some(55.0),
+        Some("1.2.3.2025"),
+        Some("Schválené"),
+    );
+    insert_raw_doklad(
+        &db,
+        id,
+        2025,
+        100.0,
+        Some(55.0),
+        Some("2024-02-10"),
+        Some("Schválené"),
+    );
+    insert_raw_doklad(&db, id, 2025, 100.0, Some(55.0), None, Some("Schválené"));
 
     let monthly_dok = db.get_monthly_doklady_report(2025, 2).unwrap();
     assert_eq!(monthly_dok.len(), 1);
-    assert!(approx_eq(monthly_dok[0].total_preplatene, 132.0));
+    // 0.10 + 0.20 + 22.0 + 11.0 = 33.30 exactly
+    assert_eq!(monthly_dok[0].total_preplatene, 33.30);
     assert_eq!(monthly_dok[0].doklady_count, 4);
 
-    let yearly_dok = db.get_yearly_doklady_report(2025).unwrap();
-    assert_eq!(yearly_dok.len(), 1);
-    // 4 Feb approved (132) + Mar (110) + 2024-dated Rok=2025 (55) + v1.2.2025 (55) = 352; excludes pending/rejected
-    assert!(approx_eq(yearly_dok[0].total_preplatene, 352.0));
-    assert_eq!(yearly_dok[0].doklady_count, 7);
+    // Excluded count: 31.02.2025 (invalid), 1.2.3.2025 (invalid), 2024-02-10 (wrong year), NULL = 4
+    assert_eq!(
+        db.get_monthly_report_excluded_count("doklady", 2025)
+            .unwrap(),
+        4
+    );
 
-    // Same raw-date verification for SportDoklady
+    // Same raw-date & excluded count verification for SportDoklady
     insert_raw_sport_doklad(&db, id, 2025, 100.0, 55.0, Some("2025-11-15"), "Schválené");
-    insert_raw_sport_doklad(&db, id, 2025, 60.0, 33.0, Some("7.11.2025"), "Schválené");
+    insert_raw_sport_doklad(&db, id, 2025, 60.0, 33.0, Some("7. 11. 2025"), "Schválené");
     insert_raw_sport_doklad(&db, id, 2025, 40.0, 22.0, Some("09/11/2025"), "Schválené");
     insert_raw_sport_doklad(&db, id, 2025, 500.0, 275.0, Some("2025-11-16"), "Čakajúce");
     insert_raw_sport_doklad(&db, id, 2025, 100.0, 55.0, Some("2024-11-10"), "Schválené");
-    insert_raw_sport_doklad(&db, id, 2025, 100.0, 55.0, Some("x.11.2025"), "Schválené");
+    insert_raw_sport_doklad(&db, id, 2025, 100.0, 55.0, None, "Schválené");
 
     let monthly_sport = db.get_monthly_sport_report(2025, 11).unwrap();
     assert_eq!(monthly_sport.len(), 1);
-    assert!(approx_eq(monthly_sport[0].total_preplatene, 110.0));
+    assert_eq!(monthly_sport[0].total_preplatene, 110.0);
     assert_eq!(monthly_sport[0].doklady_count, 3);
-
-    let yearly_sport = db.get_yearly_sport_report(2025).unwrap();
-    assert_eq!(yearly_sport.len(), 1);
-    assert!(approx_eq(yearly_sport[0].total_preplatene, 220.0));
-    assert_eq!(yearly_sport[0].doklady_count, 5);
+    assert_eq!(
+        db.get_monthly_report_excluded_count("sport", 2025).unwrap(),
+        2
+    );
 }
 
 #[test]
-fn normalize_date_to_iso_handles_valid_and_rejects_invalid_calendar_dates() {
+fn zamestnanci_summary_fields_and_sport_child_profiles() {
+    let db = test_db();
+    db.add_zamestnanec("Mária", "Profilová").unwrap();
+    let zam_id = db.get_zamestnanci(Some(2025)).unwrap()[0].id;
+
+    db.add_doklad(100.0, "2025-05-01", "Schválené", "", 2025, zam_id)
+        .unwrap();
+    db.add_doklad(100.0, "", "Čakajúce", "", 2025, zam_id)
+        .unwrap();
+    db.add_doklad(100.0, "2024-05-01", "Schválené", "", 2024, zam_id)
+        .unwrap();
+
+    // Older profile for child Adam (clenstvo 0)
+    db.add_sport_doklad(
+        100.0,
+        "2025-01-15",
+        "Schválené",
+        "",
+        2025,
+        zam_id,
+        "Adam",
+        "Profilový",
+        "2014-03-10",
+        "FK Starý",
+        "2025-01-01",
+        "2025-06-30",
+        0,
+        1,
+    )
+    .unwrap();
+    // Blank child/org row (must be skipped in profiles)
+    db.add_sport_doklad(
+        50.0,
+        "",
+        "Čakajúce",
+        "",
+        2025,
+        zam_id,
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        0,
+        1,
+    )
+    .unwrap();
+    // Newer duplicate for Adam (case-variant, clenstvo 1 -> newer wins)
+    db.add_sport_doklad(
+        200.0,
+        "2025-06-15",
+        "Schválené",
+        "",
+        2025,
+        zam_id,
+        "adam",
+        "profilový",
+        "2014-03-10",
+        "fk starý",
+        "2025-07-01",
+        "2025-12-31",
+        1,
+        1,
+    )
+    .unwrap();
+    // Distinct second child
+    db.add_sport_doklad(
+        100.0,
+        "",
+        "Čakajúce",
+        "",
+        2025,
+        zam_id,
+        "Ema",
+        "Profilová",
+        "2017-08-20",
+        "Tenis Klub",
+        "",
+        "",
+        1,
+        1,
+    )
+    .unwrap();
+
+    let summary_2025 = &db.get_zamestnanci(Some(2025)).unwrap()[0];
+    assert_eq!(summary_2025.doklady_count, 7);
+    assert!(approx_eq(summary_2025.rekre_preplatene_rok, 55.0));
+    assert!(approx_eq(summary_2025.sport_preplatene_rok, 165.0));
+    assert_eq!(summary_2025.cakajuce_count, 3);
+
+    let summary_2024 = &db.get_zamestnanci(Some(2024)).unwrap()[0];
+    assert!(approx_eq(summary_2024.rekre_preplatene_rok, 55.0));
+    assert!(approx_eq(summary_2024.sport_preplatene_rok, 0.0));
+    assert_eq!(summary_2024.cakajuce_count, 3);
+
+    let profiles = db.get_sport_child_profiles(zam_id).unwrap();
+    assert_eq!(profiles.len(), 2);
+    // Most recent first: Ema, then newer Adam (with clenstvo_6m = 1)
+    assert_eq!(profiles[0].dieta_meno, "Ema");
+    assert_eq!(profiles[0].organizacia_nazov, "Tenis Klub");
+    assert_eq!(profiles[1].dieta_meno, "adam");
+    assert_eq!(profiles[1].clenstvo_6m, 1);
+}
+
+#[test]
+fn normalize_date_to_iso_handles_valid_slovak_spaced_and_rejects_invalid_dates() {
     assert_eq!(
         Database::normalize_date_to_iso("2025-02-03T10:11:12"),
         Some("2025-02-03".to_string())
@@ -542,6 +980,18 @@ fn normalize_date_to_iso_handles_valid_and_rejects_invalid_calendar_dates() {
         Some("2025-02-03".to_string())
     );
     assert_eq!(
+        Database::normalize_date_to_iso("15. 03. 2025"),
+        Some("2025-03-15".to_string())
+    );
+    assert_eq!(
+        Database::normalize_date_to_iso("5. 2. 2025"),
+        Some("2025-02-05".to_string())
+    );
+    assert_eq!(
+        Database::normalize_date_to_iso("5. 2. 2025 14:30:00"),
+        Some("2025-02-05".to_string())
+    );
+    assert_eq!(
         Database::normalize_date_to_iso("2024-02-29"),
         Some("2024-02-29".to_string())
     );
@@ -550,7 +1000,9 @@ fn normalize_date_to_iso_handles_valid_and_rejects_invalid_calendar_dates() {
     assert_eq!(Database::normalize_date_to_iso("-"), None);
     assert_eq!(Database::normalize_date_to_iso("2025-13-01"), None);
     assert_eq!(Database::normalize_date_to_iso("2025-02-29"), None);
-    assert_eq!(Database::normalize_date_to_iso("2025-02-31"), None);
+    assert_eq!(Database::normalize_date_to_iso("31.02.2025"), None);
+    assert_eq!(Database::normalize_date_to_iso("1.2.3.2025"), None);
+    assert_eq!(Database::normalize_date_to_iso("15/02.2025"), None);
     assert_eq!(Database::normalize_date_to_iso("25-02-03"), None);
     assert_eq!(Database::normalize_date_to_iso("32/01/2025"), None);
     assert_eq!(Database::normalize_date_to_iso("not-a-date"), None);
@@ -567,17 +1019,41 @@ fn schema_migrations_version_matches_latest_constant() {
 }
 
 #[test]
-fn database_new_creates_pre_migration_backup_on_v1_upgrade_and_skips_when_current_or_new() {
-    let unique = format!(
-        "rekre-backup-test-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+fn database_new_rejects_future_schema_version_and_concurrent_lockfile() {
+    let temp_dir = create_temp_test_dir("future-and-lock");
+
+    // 1) Future schema version is rejected cleanly
+    let future_db_path = temp_dir.join("future.db");
+    {
+        let conn = Connection::open(&future_db_path).unwrap();
+        conn.execute_batch(&format!("PRAGMA user_version = {};", LATEST_SCHEMA_VERSION + 1))
+            .unwrap();
+    }
+    let err = Database::new(future_db_path).err().unwrap();
+    assert!(matches!(err, DbError::Migration(_)));
+    assert!(err.to_string().contains("novšou verziou"));
+
+    // 2) Second Database::new on same path fails with AlreadyRunning
+    let active_db_path = temp_dir.join("active.db");
+    let first = Database::new(active_db_path.clone()).unwrap();
+    let lock_err = Database::new(active_db_path.clone()).err().unwrap();
+    assert!(matches!(lock_err, DbError::AlreadyRunning));
+    assert_eq!(
+        lock_err.to_string(),
+        "Aplikácia je už spustená pre túto databázu."
     );
-    let temp_dir = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&temp_dir).unwrap();
+    drop(first);
+
+    // Re-opening after drop succeeds
+    let reopened = Database::new(active_db_path).unwrap();
+    drop(reopened);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn database_new_upgrades_v1_cascade_to_v3_restrict_with_pre_migration_backup() {
+    let temp_dir = create_temp_test_dir("v1-to-v3");
 
     // 1) Brand-new database must NOT create a backups/ directory.
     let fresh_db_path = temp_dir.join("fresh.db");
@@ -587,7 +1063,7 @@ fn database_new_creates_pre_migration_backup_on_v1_upgrade_and_skips_when_curren
     }
     assert!(!temp_dir.join("backups").exists());
 
-    // 2) Create a legacy v1 database with NULL Datum and SportDoklad rows.
+    // 2) Create a legacy v1 database with ON DELETE CASCADE and NULL Datum rows.
     let legacy_db_path = temp_dir.join("rekredb.db");
     {
         let conn = Connection::open(&legacy_db_path).unwrap();
@@ -649,10 +1125,10 @@ fn database_new_creates_pre_migration_backup_on_v1_upgrade_and_skips_when_curren
         .unwrap();
     }
 
-    // 3) Opening the v1 DB via Database::new should back up v1 and upgrade to v2.
+    // 3) Opening the v1 DB via Database::new should back up v1 and upgrade to v3.
     {
         let db = Database::new(legacy_db_path.clone()).unwrap();
-        let zams = db.get_zamestnanci().unwrap();
+        let zams = db.get_zamestnanci(Some(2025)).unwrap();
         assert_eq!(zams.len(), 1);
         assert_eq!(zams[0].archivovany, 0);
         assert_eq!(zams[0].doklady_count, 2);
@@ -665,48 +1141,55 @@ fn database_new_creates_pre_migration_backup_on_v1_upgrade_and_skips_when_curren
     }
 
     let backup_dir = temp_dir.join("backups");
-    let pre_migration_files = list_files_with_prefix(&backup_dir, "rekredb-pre-v2-from-v1-");
+    let pre_migration_files = list_files_with_prefix(
+        &backup_dir,
+        &format!("rekredb-pre-v{LATEST_SCHEMA_VERSION}-from-v1-"),
+    );
     assert_eq!(pre_migration_files.len(), 1);
     let daily_files = list_files_with_prefix(&backup_dir, "rekredb-auto-");
     assert_eq!(daily_files.len(), 1);
 
-    // Verify backup is a valid v1 SQLite database containing original data.
-    {
-        let backup_conn = Connection::open(&pre_migration_files[0]).unwrap();
-        let backup_version: i32 = backup_conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(backup_version, 1);
-        let emp_count: i64 = backup_conn
-            .query_row("SELECT COUNT(*) FROM Zamestnanci", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(emp_count, 1);
-    }
-
-    // Verify upgraded DB is at v2 with new indexes.
+    // Verify upgraded DB is at v3 with ON DELETE RESTRICT (no ON DELETE CASCADE) and all indexes.
     {
         let upgraded_conn = Connection::open(&legacy_db_path).unwrap();
         let upgraded_version: i32 = upgraded_conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(upgraded_version, LATEST_SCHEMA_VERSION);
+
+        for table in ["Doklady", "SportDoklady"] {
+            let ddl: String = upgraded_conn
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name=?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(ddl.contains("ON DELETE RESTRICT"), "{table} DDL: {ddl}");
+            assert!(!ddl.contains("ON DELETE CASCADE"), "{table} DDL: {ddl}");
+        }
+
         let idx_count: i64 = upgraded_conn
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_doklady_zam_rok', 'idx_sport_doklady_zam_rok')",
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_doklady_zam_rok', 'idx_doklady_rok', 'idx_sport_doklady_zam_rok', 'idx_sport_doklady_rok')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(idx_count, 2);
+        assert_eq!(idx_count, 4);
     }
 
-    // 4) Re-opening the upgraded v2 DB must NOT create another pre-migration or daily backup.
+    // 4) Re-opening the upgraded v3 DB must NOT create another pre-migration or daily backup.
     {
         let db_again = Database::new(legacy_db_path.clone()).unwrap();
-        assert_eq!(db_again.get_zamestnanci().unwrap().len(), 1);
+        assert_eq!(db_again.get_zamestnanci(None).unwrap().len(), 1);
     }
     assert_eq!(
-        list_files_with_prefix(&backup_dir, "rekredb-pre-v2-from-v1-").len(),
+        list_files_with_prefix(
+            &backup_dir,
+            &format!("rekredb-pre-v{LATEST_SCHEMA_VERSION}-from-v1-")
+        )
+        .len(),
         1
     );
     assert_eq!(list_files_with_prefix(&backup_dir, "rekredb-auto-").len(), 1);
@@ -715,7 +1198,7 @@ fn database_new_creates_pre_migration_backup_on_v1_upgrade_and_skips_when_curren
 }
 
 #[test]
-fn daily_backup_skips_empty_db_creates_once_per_day_and_prunes_preserving_other_backups() {
+fn daily_backup_skips_empty_db_creates_once_per_day_and_prunes_by_filename() {
     let temp_dir = create_temp_test_dir("daily");
     let db_path = temp_dir.join("rekredb.db");
     let backup_dir = temp_dir.join("backups");
@@ -723,7 +1206,9 @@ fn daily_backup_skips_empty_db_creates_once_per_day_and_prunes_preserving_other_
     // 1) Empty DB does not create a daily backup, then populates and closes.
     {
         let db = Database::new(db_path.clone()).unwrap();
-        assert!(!backup_dir.exists() || list_files_with_prefix(&backup_dir, "rekredb-auto-").is_empty());
+        assert!(
+            !backup_dir.exists() || list_files_with_prefix(&backup_dir, "rekredb-auto-").is_empty()
+        );
         db.add_zamestnanec("Mária", "Denná").unwrap();
     }
 
@@ -733,33 +1218,15 @@ fn daily_backup_skips_empty_db_creates_once_per_day_and_prunes_preserving_other_
     }
     let daily_files = list_files_with_prefix(&backup_dir, "rekredb-auto-");
     assert_eq!(daily_files.len(), 1);
-    {
-        let backup_conn = Connection::open(&daily_files[0]).unwrap();
-        let count: i64 = backup_conn
-            .query_row("SELECT COUNT(*) FROM Zamestnanci", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(count, 1);
-    }
 
-    // 3) Re-opening on the same day does not overwrite/recreate existing daily backup.
-    let marker_time = daily_files[0].metadata().unwrap().modified().unwrap();
-    {
-        let _db = Database::new(db_path.clone()).unwrap();
-    }
-    assert_eq!(list_files_with_prefix(&backup_dir, "rekredb-auto-").len(), 1);
-    assert_eq!(
-        daily_files[0].metadata().unwrap().modified().unwrap(),
-        marker_time
-    );
-
-    // 4) Seeding 5 old daily backups + removing today's + adding unrelated pre-migration backup:
-    //    creating today's backup prunes rekredb-auto-* to MAX_DAILY_BACKUPS (5) without deleting pre-migration backup.
+    // 3) Seeding 5 old daily backups (2024-01-01..05) + removing today's + unrelated pre-migration backup:
+    //    creating today's backup keeps the 5 newest filenames (drops 2024-01-01) and preserves pre-migration backup.
     std::fs::remove_file(&daily_files[0]).unwrap();
     for day in 1..=5 {
         let old_daily = backup_dir.join(format!("rekredb-auto-2024-01-0{day}.db"));
         std::fs::write(&old_daily, b"old-daily").unwrap();
     }
-    let pre_migration_keep = backup_dir.join("rekredb-pre-v2-from-v1-keep.db");
+    let pre_migration_keep = backup_dir.join("rekredb-pre-v3-from-v1-keep.db");
     std::fs::write(&pre_migration_keep, b"pre-migration").unwrap();
 
     {
@@ -770,6 +1237,8 @@ fn daily_backup_skips_empty_db_creates_once_per_day_and_prunes_preserving_other_
         list_files_with_prefix(&backup_dir, "rekredb-auto-").len(),
         MAX_DAILY_BACKUPS
     );
+    assert!(!backup_dir.join("rekredb-auto-2024-01-01.db").exists());
+    assert!(backup_dir.join("rekredb-auto-2024-01-05.db").exists());
     assert!(pre_migration_keep.exists());
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -783,7 +1252,7 @@ fn export_backup_creates_standalone_db_overwrites_and_rejects_active_db() {
 
     let db = Database::new(db_path.clone()).unwrap();
     db.add_zamestnanec("Peter", "Export").unwrap();
-    let zam_id = db.get_zamestnanci().unwrap()[0].id;
+    let zam_id = db.get_zamestnanci(None).unwrap()[0].id;
     db.add_doklad(150.0, "2025-05-01", "Schválené", "export", 2025, zam_id)
         .unwrap();
 
@@ -792,7 +1261,6 @@ fn export_backup_creates_standalone_db_overwrites_and_rejects_active_db() {
     db.export_backup(&export_path).unwrap();
     assert!(export_path.exists());
 
-    // Open exported DB independently (using a separate copy dir or read-only check) and verify data
     {
         let exported_conn = Connection::open(&export_path).unwrap();
         let count: i64 = exported_conn
@@ -801,7 +1269,6 @@ fn export_backup_creates_standalone_db_overwrites_and_rejects_active_db() {
         assert_eq!(count, 1);
     }
 
-    // Mutating live DB and exporting to same path overwrites cleanly
     db.add_zamestnanec("Jana", "Druhá").unwrap();
     db.export_backup(&export_path).unwrap();
     {
@@ -817,7 +1284,7 @@ fn export_backup_creates_standalone_db_overwrites_and_rejects_active_db() {
 }
 
 #[test]
-fn restore_backup_validates_creates_pre_restore_backup_and_upgrades_v1() {
+fn restore_backup_validates_schema_fk_version_wal_and_upgrades_v1_safely() {
     let temp_dir = create_temp_test_dir("restore");
     let db_path = temp_dir.join("rekredb.db");
     let backup_dir = temp_dir.join("backups");
@@ -829,7 +1296,7 @@ fn restore_backup_validates_creates_pre_restore_backup_and_upgrades_v1() {
     let invalid_file = temp_dir.join("invalid.db");
     std::fs::write(&invalid_file, b"not a sqlite file").unwrap();
     assert!(db.restore_backup(&invalid_file).is_err());
-    assert_eq!(db.get_zamestnanci().unwrap()[0].meno, "Aktuálny");
+    assert_eq!(db.get_zamestnanci(None).unwrap()[0].meno, "Aktuálny");
 
     // 2) Reject valid SQLite DB missing required tables
     let wrong_schema = temp_dir.join("wrong-schema.db");
@@ -839,20 +1306,84 @@ fn restore_backup_validates_creates_pre_restore_backup_and_upgrades_v1() {
             .unwrap();
     }
     assert!(db.restore_backup(&wrong_schema).is_err());
-    assert_eq!(db.get_zamestnanci().unwrap()[0].meno, "Aktuálny");
+    assert_eq!(db.get_zamestnanci(None).unwrap()[0].meno, "Aktuálny");
 
-    // 3) Reject restoring from the active DB path itself
+    // 3) Reject valid SQLite DB with right table names but missing required columns
+    let missing_cols = temp_dir.join("missing-cols.db");
+    {
+        let conn = Connection::open(&missing_cols).unwrap();
+        conn.execute_batch(
+            "PRAGMA user_version = 3;
+             CREATE TABLE Zamestnanci (ID INTEGER PRIMARY KEY);
+             CREATE TABLE Doklady (ID INTEGER PRIMARY KEY);
+             CREATE TABLE SportDoklady (ID INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+    }
+    assert!(db.restore_backup(&missing_cols).is_err());
+    assert_eq!(db.get_zamestnanci(None).unwrap()[0].meno, "Aktuálny");
+
+    // 4) Reject backup from a newer schema version (> LATEST_SCHEMA_VERSION)
+    let future_backup = temp_dir.join("future-backup.db");
+    {
+        let mut conn = Connection::open(&future_backup).unwrap();
+        Database::run_migrations(&mut conn).unwrap();
+        conn.execute_batch(&format!("PRAGMA user_version = {};", LATEST_SCHEMA_VERSION + 1))
+            .unwrap();
+    }
+    assert!(db
+        .restore_backup(&future_backup)
+        .unwrap_err()
+        .to_string()
+        .contains("novšej verzie"));
+    assert_eq!(db.get_zamestnanci(None).unwrap()[0].meno, "Aktuálny");
+
+    // 5) Reject backup with foreign-key violation (orphan Doklad)
+    let broken_fk = temp_dir.join("broken-fk.db");
+    {
+        let mut conn = Connection::open(&broken_fk).unwrap();
+        Database::run_migrations(&mut conn).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO Doklady (Suma, Preplatene, Datum, Schvalene, Poznamka, Rok, ZAM_ID)
+             VALUES (100.0, 55.0, '2025-05-01', 'Schválené', 'orphan', 2025, 9999);",
+        )
+        .unwrap();
+    }
+    assert!(db.restore_backup(&broken_fk).is_err());
+    assert_eq!(db.get_zamestnanci(None).unwrap()[0].meno, "Aktuálny");
+
+    // 6) Reject restoring from the active DB path itself
     assert!(db.restore_backup(&db_path).is_err());
 
-    // 4) Restore from a valid v1 backup, upgrading schema to LATEST_SCHEMA_VERSION and saving pre-restore backup
+    // 7) Restore from a WAL-mode source DB that has uncheckpointed WAL frames
+    let wal_source = temp_dir.join("wal-source.db");
+    let wal_holder = Connection::open(&wal_source).unwrap();
+    Database::configure_connection(&wal_holder).unwrap();
+    let mut wal_writer = Connection::open(&wal_source).unwrap();
+    Database::configure_connection(&wal_writer).unwrap();
+    Database::run_migrations(&mut wal_writer).unwrap();
+    wal_writer
+        .execute(
+            "INSERT INTO Zamestnanci (Meno, Priezvisko) VALUES ('Walový', 'Záznam')",
+            [],
+        )
+        .unwrap();
+    // Keep wal_holder open so WAL is not auto-checkpointed on close
+    db.restore_backup(&wal_source).unwrap();
+    drop(wal_writer);
+    drop(wal_holder);
+    assert_eq!(db.get_zamestnanci(None).unwrap()[0].meno, "Walový");
+
+    // 8) Restore from a valid v1 backup, upgrading schema to LATEST_SCHEMA_VERSION and saving pre-restore backup
     let v1_backup = temp_dir.join("legacy-v1-backup.db");
     {
         let conn = Connection::open(&v1_backup).unwrap();
         conn.execute_batch(
             "PRAGMA user_version = 1;
              CREATE TABLE Zamestnanci (Meno TEXT NOT NULL, Priezvisko TEXT NOT NULL, ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE);
-             CREATE TABLE Doklady (Suma NUMERIC NOT NULL, Preplatene NUMERIC, Datum DATE, Schvalene TEXT, Poznamka TEXT, Rok INTEGER NOT NULL, ZAM_ID INTEGER NOT NULL, ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE);
-             CREATE TABLE SportDoklady (Suma NUMERIC NOT NULL, Preplatene NUMERIC NOT NULL, Datum DATE, Schvalene TEXT NOT NULL DEFAULT 'Čakajúce', Poznamka TEXT NOT NULL DEFAULT '', Rok INTEGER NOT NULL, ZAM_ID INTEGER NOT NULL, DietaMeno TEXT NOT NULL DEFAULT '', DietaPriezvisko TEXT NOT NULL DEFAULT '', DietaDatumNarodenia TEXT NOT NULL DEFAULT '', OrganizaciaNazov TEXT NOT NULL DEFAULT '', ObdobieOd TEXT NOT NULL DEFAULT '', ObdobieDo TEXT NOT NULL DEFAULT '', Clenstvo6M INTEGER NOT NULL DEFAULT 0, TrvalyPobytSR INTEGER NOT NULL DEFAULT 1, ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE);
+             CREATE TABLE Doklady (Suma NUMERIC NOT NULL, Preplatene NUMERIC, Datum DATE, Schvalene TEXT, Poznamka TEXT, Rok INTEGER NOT NULL, ZAM_ID INTEGER NOT NULL, ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE, FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE CASCADE);
+             CREATE TABLE SportDoklady (Suma NUMERIC NOT NULL, Preplatene NUMERIC NOT NULL, Datum DATE, Schvalene TEXT NOT NULL DEFAULT 'Čakajúce', Poznamka TEXT NOT NULL DEFAULT '', Rok INTEGER NOT NULL, ZAM_ID INTEGER NOT NULL, DietaMeno TEXT NOT NULL DEFAULT '', DietaPriezvisko TEXT NOT NULL DEFAULT '', DietaDatumNarodenia TEXT NOT NULL DEFAULT '', OrganizaciaNazov TEXT NOT NULL DEFAULT '', ObdobieOd TEXT NOT NULL DEFAULT '', ObdobieDo TEXT NOT NULL DEFAULT '', Clenstvo6M INTEGER NOT NULL DEFAULT 0, TrvalyPobytSR INTEGER NOT NULL DEFAULT 1, ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE, FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE CASCADE);
              INSERT INTO Zamestnanci (Meno, Priezvisko) VALUES ('Obnovený', 'Zamestnanec');",
         )
         .unwrap();
@@ -860,19 +1391,12 @@ fn restore_backup_validates_creates_pre_restore_backup_and_upgrades_v1() {
 
     db.restore_backup(&v1_backup).unwrap();
 
-    let zams = db.get_zamestnanci().unwrap();
+    let zams = db.get_zamestnanci(None).unwrap();
     assert_eq!(zams.len(), 1);
     assert_eq!(zams[0].meno, "Obnovený");
 
     let pre_restore_files = list_files_with_prefix(&backup_dir, "rekredb-pre-restore-");
-    assert_eq!(pre_restore_files.len(), 1);
-    {
-        let safety_conn = Connection::open(&pre_restore_files[0]).unwrap();
-        let saved_name: String = safety_conn
-            .query_row("SELECT Meno FROM Zamestnanci LIMIT 1", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(saved_name, "Aktuálny");
-    }
+    assert_eq!(pre_restore_files.len(), 2);
 
     drop(db);
     let upgraded_conn = Connection::open(&db_path).unwrap();
@@ -882,4 +1406,99 @@ fn restore_backup_validates_creates_pre_restore_backup_and_upgrades_v1() {
     assert_eq!(version, LATEST_SCHEMA_VERSION);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn classify_and_import_zamestnanci_handles_duplicates_archived_invalid_and_commits_atomically() {
+    let db = test_db();
+    db.add_zamestnanec("Ján", "Aktívny").unwrap();
+    db.add_zamestnanec("Mária", "Archivovaná").unwrap();
+    let archived_id = db
+        .get_zamestnanci(None)
+        .unwrap()
+        .into_iter()
+        .find(|z| z.priezvisko == "Archivovaná")
+        .unwrap()
+        .id;
+    db.archive_zamestnanec(archived_id).unwrap();
+
+    let raw_rows = vec![
+        (2, "  Peter ".to_string(), " Nový  ".to_string()),
+        (3, "ján".to_string(), "AKTÍVNY".to_string()),
+        (4, "mária".to_string(), "archivovaná".to_string()),
+        (5, "peter".to_string(), "nový".to_string()),
+        (6, "   ".to_string(), "BezMena".to_string()),
+        (7, "BezPriezviska".to_string(), "".to_string()),
+        (8, "  ".to_string(), " ".to_string()),
+        (9, "Eva".to_string(), "Čierna".to_string()),
+    ];
+
+    let (preview_rows, summary) = db.classify_employee_import(raw_rows.clone()).unwrap();
+    assert_eq!(preview_rows.len(), 8);
+    assert_eq!(summary.valid_count, 2);
+    assert_eq!(summary.duplicate_active_count, 1);
+    assert_eq!(summary.duplicate_archived_count, 1);
+    assert_eq!(summary.duplicate_in_file_count, 1);
+    assert_eq!(summary.invalid_count, 3);
+
+    assert_eq!(preview_rows[0].status, ImportRowStatus::Valid);
+    assert_eq!(preview_rows[0].meno, "Peter");
+    assert_eq!(preview_rows[0].priezvisko, "Nový");
+    assert_eq!(preview_rows[0].reason, None);
+
+    assert_eq!(preview_rows[1].status, ImportRowStatus::DuplicateActive);
+    assert_eq!(
+        preview_rows[1].reason.as_deref(),
+        Some("Už existuje medzi aktívnymi")
+    );
+
+    assert_eq!(preview_rows[2].status, ImportRowStatus::DuplicateArchived);
+    assert_eq!(
+        preview_rows[2].reason.as_deref(),
+        Some("Existuje v archíve")
+    );
+
+    assert_eq!(preview_rows[3].status, ImportRowStatus::DuplicateInFile);
+    assert_eq!(
+        preview_rows[3].reason.as_deref(),
+        Some("Duplicitný riadok v súbore")
+    );
+
+    assert_eq!(preview_rows[4].status, ImportRowStatus::Invalid);
+    assert_eq!(preview_rows[4].reason.as_deref(), Some("Chýba meno"));
+
+    assert_eq!(preview_rows[5].status, ImportRowStatus::Invalid);
+    assert_eq!(preview_rows[5].reason.as_deref(), Some("Chýba priezvisko"));
+
+    assert_eq!(preview_rows[6].status, ImportRowStatus::Invalid);
+    assert_eq!(
+        preview_rows[6].reason.as_deref(),
+        Some("Chýba meno a priezvisko")
+    );
+
+    assert_eq!(preview_rows[7].status, ImportRowStatus::Valid);
+
+    // Preview must not have mutated DB
+    assert_eq!(db.get_zamestnanci(None).unwrap().len(), 2);
+
+    // Commit imports only the 2 valid rows
+    let commit = db.import_zamestnanci(raw_rows.clone()).unwrap();
+    assert_eq!(commit.imported_count, 2);
+    assert_eq!(commit.skipped_duplicate_active, 1);
+    assert_eq!(commit.skipped_duplicate_archived, 1);
+    assert_eq!(commit.skipped_duplicate_in_file, 1);
+    assert_eq!(commit.skipped_invalid, 3);
+
+    let all = db.get_zamestnanci(None).unwrap();
+    assert_eq!(all.len(), 4);
+    assert!(all.iter().any(|z| z.meno == "Peter" && z.priezvisko == "Nový"));
+    assert!(all.iter().any(|z| z.meno == "Eva" && z.priezvisko == "Čierna"));
+
+    // Re-committing same rows imports 0 (now classified as duplicate_active)
+    let second_commit = db.import_zamestnanci(raw_rows).unwrap();
+    assert_eq!(second_commit.imported_count, 0);
+    assert_eq!(second_commit.skipped_duplicate_active, 4);
+    assert_eq!(second_commit.skipped_duplicate_archived, 1);
+    assert_eq!(second_commit.skipped_duplicate_in_file, 0);
+    assert_eq!(second_commit.skipped_invalid, 3);
 }

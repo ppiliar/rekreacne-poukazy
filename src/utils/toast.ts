@@ -13,8 +13,9 @@ export interface ToastService {
   remove: (id: number) => void
 }
 
+const MAX_TOASTS = 5
+
 let nextToastId = 1
-const timers = new Map<number, ReturnType<typeof setTimeout>>()
 const listeners = new Set<() => void>()
 let messagesSnapshot: ToastMessage[] = []
 
@@ -36,10 +37,6 @@ export function getToastSnapshot(): ToastMessage[] {
 }
 
 export function resetToasts(): void {
-  for (const timer of timers.values()) {
-    clearTimeout(timer)
-  }
-  timers.clear()
   messagesSnapshot = []
   emit()
 }
@@ -48,22 +45,11 @@ export const toastService: ToastService = {
   add(msg: Omit<ToastMessage, 'id'>) {
     const id = nextToastId++
     const life = msg.life ?? 3000
-    messagesSnapshot = [...messagesSnapshot, { ...msg, id, life }]
+    const next = [...messagesSnapshot, { ...msg, id, life }]
+    messagesSnapshot = next.length > MAX_TOASTS ? next.slice(next.length - MAX_TOASTS) : next
     emit()
-
-    if (life > 0) {
-      const timer = setTimeout(() => {
-        toastService.remove(id)
-      }, life)
-      timers.set(id, timer)
-    }
   },
   remove(id: number) {
-    const timer = timers.get(id)
-    if (timer) {
-      clearTimeout(timer)
-      timers.delete(id)
-    }
     const next = messagesSnapshot.filter(m => m.id !== id)
     if (next.length !== messagesSnapshot.length) {
       messagesSnapshot = next

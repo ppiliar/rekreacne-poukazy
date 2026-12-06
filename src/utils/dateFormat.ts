@@ -17,7 +17,8 @@ function buildLocalDate(year: number, month: number, day: number): Date | null {
 
 /**
  * Parses a date string or Date into a local Date object for DatePicker and formatting.
- * Handles YYYY-MM-DD (with optional time suffix), DD.MM.YYYY, DD/MM/YYYY, or '-' (empty).
+ * Handles YYYY-MM-DD (with optional time suffix), DD.MM.YYYY (including Slovak spaced "DD. MM. YYYY"),
+ * DD/MM/YYYY, or '-' (empty).
  */
 export function parseDate(dateStr: DateInput): Date | null {
   if (!dateStr || dateStr === '-') return null
@@ -37,7 +38,7 @@ export function parseDate(dateStr: DateInput): Date | null {
     trimmed = trimmed.split(/[T\s]/)[0]
   }
 
-  const dotMatch = trimmed.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/)
+  const dotMatch = trimmed.match(/^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})$/)
   if (dotMatch) {
     return buildLocalDate(
       Number.parseInt(dotMatch[3], 10),
@@ -46,7 +47,7 @@ export function parseDate(dateStr: DateInput): Date | null {
     )
   }
 
-  const slashMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
+  const slashMatch = trimmed.match(/^(\d{1,2})\/\s*(\d{1,2})\/\s*(\d{4})$/)
   if (slashMatch) {
     return buildLocalDate(
       Number.parseInt(slashMatch[3], 10),
@@ -98,15 +99,20 @@ export function formatDateDisplay(dateValue: DateInput): string {
 }
 
 /**
- * Formats a date range for compact display (e.g., "01.12. – 31.12.2025")
+ * Formats a date range for compact display:
+ * - Same day: "10.07.2025"
+ * - Same month: "01. – 15.12.2025"
+ * - Same year: "01.11. – 31.12.2025"
+ * - Cross year: "01.12.2024 – 31.01.2025"
+ * - Single-sided: "od 01.12.2025" or "do 31.12.2025"
  */
 export function formatDateRange(dateFrom: DateInput, dateTo: DateInput): string {
   const from = parseDate(dateFrom)
   const to = parseDate(dateTo)
 
   if (!from && !to) return '-'
-  if (!from) return formatDateDisplay(to)
-  if (!to) return formatDateDisplay(from)
+  if (!from) return `do ${formatDateDisplay(to)}`
+  if (!to) return `od ${formatDateDisplay(from)}`
 
   const fromDay = String(from.getDate()).padStart(2, '0')
   const fromMonth = String(from.getMonth() + 1).padStart(2, '0')
@@ -116,15 +122,15 @@ export function formatDateRange(dateFrom: DateInput, dateTo: DateInput): string 
   const toMonth = String(to.getMonth() + 1).padStart(2, '0')
   const toYear = to.getFullYear()
 
-  // Same year - compact format
   if (fromYear === toYear) {
-    // Same month too
     if (fromMonth === toMonth) {
+      if (fromDay === toDay) {
+        return `${fromDay}.${fromMonth}.${fromYear}`
+      }
       return `${fromDay}. – ${toDay}.${toMonth}.${toYear}`
     }
     return `${fromDay}.${fromMonth}. – ${toDay}.${toMonth}.${toYear}`
   }
 
-  // Different years - full format
   return `${fromDay}.${fromMonth}.${fromYear} – ${toDay}.${toMonth}.${toYear}`
 }

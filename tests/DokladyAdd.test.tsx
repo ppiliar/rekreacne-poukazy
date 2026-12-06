@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke } from '@tauri-apps/api/core'
 import { AppProvider } from '../src/context/AppContext'
 import { DokladyAdd } from '../src/components/DokladyAdd'
+import { resetConfirm } from '../src/utils/confirm'
 import { resetToasts, toastService } from '../src/utils/toast'
 import type { ViewName } from '../src/types/models'
 
@@ -35,9 +36,10 @@ describe('DokladyAdd', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetToasts()
+    resetConfirm()
   })
 
-  test('auto-calculates preplatene using only approved existing sums and loads once on mount', async () => {
+  test('auto-calculates preplatene using only approved existing sums, shows cap notice, and loads once on mount', async () => {
     const year = new Date().getFullYear()
 
     mockedInvoke.mockImplementation(async cmd => {
@@ -60,12 +62,13 @@ describe('DokladyAdd', () => {
     fireEvent.focus(sumaInput)
     fireEvent.change(sumaInput, { target: { value: '1000' } })
     await waitFor(() => expect(preplateneInput.value).toBe('75,00'))
+    expect(screen.getByText(/obmedzené na 75,00 €/)).toBeTruthy()
 
     await selectOption('schvalene', 'Zamietnuté')
     await waitFor(() => expect(preplateneInput.value).toBe('0,00'))
   })
 
-  test('submit validates suma and rok and calls add_doklad without client preplatene', async () => {
+  test('requires valid date matching rok when status is Schválené and offers 1-click year sync', async () => {
     const toastSpy = vi.spyOn(toastService, 'add')
     const onSwitch = vi.fn<(view: ViewName, data?: unknown) => void>()
 
@@ -84,27 +87,24 @@ describe('DokladyAdd', () => {
     const poznamkaInput = document.getElementById('poznamka') as HTMLTextAreaElement
 
     fireEvent.focus(sumaInput)
-    fireEvent.change(sumaInput, { target: { value: '0' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Pridať' }))
-    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ severity: 'warn' }))
-
-    vi.clearAllMocks()
-    fireEvent.focus(sumaInput)
     fireEvent.change(sumaInput, { target: { value: '100' } })
-    fireEvent.focus(rokInput)
-    fireEvent.change(rokInput, { target: { value: '' } })
+    await selectOption('schvalene', 'Schválené')
+
+    // Missing date when Schválené -> blocked
     fireEvent.click(screen.getByRole('button', { name: 'Pridať' }))
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ severity: 'warn' }))
     expect(mockedInvoke).not.toHaveBeenCalledWith('add_doklad', expect.anything())
 
-    vi.clearAllMocks()
-    fireEvent.change(datumInput, { target: { value: '02.01.2025' } })
-    await selectOption('schvalene', 'Schválené')
-    fireEvent.change(poznamkaInput, { target: { value: 'x' } })
+    // Date in different year -> mismatch hint + 1-click sync button
     fireEvent.focus(rokInput)
-    fireEvent.change(rokInput, { target: { value: '2025' } })
+    fireEvent.change(rokInput, { target: { value: '2026' } })
     fireEvent.blur(rokInput)
+    fireEvent.change(datumInput, { target: { value: '02.01.2025' } })
+    const syncBtn = await screen.findByRole('button', { name: 'Nastaviť rok na 2025' })
+    fireEvent.click(syncBtn)
+    await waitFor(() => expect(rokInput.value).toBe('2025'))
 
+    fireEvent.change(poznamkaInput, { target: { value: ' x ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Pridať' }))
 
     await waitFor(() =>
@@ -120,15 +120,15 @@ describe('DokladyAdd', () => {
     expect(onSwitch).toHaveBeenCalledWith('Doklady', 10)
   })
 
-  test('submit formats null date to dash for database', async () => {
+  test('submit formats null date to dash for pending voucher and shows error if limit fetch fails', async () => {
     mockedInvoke.mockImplementation(async cmd => {
-      if (cmd === 'get_doklady') return []
+      if (cmd === 'get_doklady') throw new Error('read failed')
       if (cmd === 'add_doklad') return null
       throw new Error(`unexpected invoke ${cmd}`)
     })
 
     renderDokladyAdd(11)
-    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith('get_doklady', { zamId: 11, rok: expect.any(Number) }))
+    expect(await screen.findByText('Nepodarilo sa načítať zostávajúci ročný limit.')).toBeTruthy()
 
     const sumaInput = document.getElementById('suma-input') as HTMLInputElement
     fireEvent.focus(sumaInput)

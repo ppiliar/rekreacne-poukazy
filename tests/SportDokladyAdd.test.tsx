@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Tooltip } from 'radix-ui'
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke } from '@tauri-apps/api/core'
 import { AppProvider } from '../src/context/AppContext'
 import { SportDokladyAdd } from '../src/components/SportDokladyAdd'
+import { confirmService, resetConfirm } from '../src/utils/confirm'
 import { resetToasts, toastService } from '../src/utils/toast'
 import type { ViewName } from '../src/types/models'
 
@@ -35,10 +36,23 @@ describe('SportDokladyAdd', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetToasts()
+    resetConfirm()
   })
 
-  test('auto-calculates preplatene using only approved existing sums and loads once on mount', async () => {
+  test('hides eligibility alert on untouched form, supports child profile autofill, and auto-calculates preplatene', async () => {
     mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_sport_child_profiles') {
+        return [
+          {
+            DietaMeno: 'Janko',
+            DietaPriezvisko: 'Novák',
+            DietaDatumNarodenia: '2014-05-10',
+            OrganizaciaNazov: 'ŠK Slovan',
+            Clenstvo6M: 1,
+            TrvalyPobytSR: 1
+          }
+        ]
+      }
       if (cmd === 'get_sport_doklady') {
         return [
           { ID: 1, Preplatene: 200, Schvalene: 'Schválené' },
@@ -51,6 +65,16 @@ describe('SportDokladyAdd', () => {
     renderSportAdd(10)
 
     await waitFor(() => expect(mockedInvoke.mock.calls.filter(c => c[0] === 'get_sport_doklady')).toHaveLength(1))
+    // Untouched brand-new form should NOT render eligibility alert immediately
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    // Click 1-click child profile chip
+    const profileBtn = await screen.findByRole('button', { name: 'Janko Novák – ŠK Slovan' })
+    fireEvent.click(profileBtn)
+    expect((document.getElementById('dieta_meno') as HTMLInputElement).value).toBe('Janko')
+    expect((document.getElementById('dieta_priezvisko') as HTMLInputElement).value).toBe('Novák')
+    expect((document.getElementById('organizacia') as HTMLInputElement).value).toBe('ŠK Slovan')
+    expect((document.getElementById('dieta_datum-input') as HTMLInputElement).value).toBe('10.05.2014')
 
     const sumaInput = document.getElementById('suma-input') as HTMLInputElement
     const preplateneInput = document.getElementById('preplatene-input') as HTMLInputElement
@@ -63,11 +87,13 @@ describe('SportDokladyAdd', () => {
     await waitFor(() => expect(preplateneInput.value).toBe('0,00'))
   })
 
-  test('blocks invalid period range and still allows saving with non-blocking eligibility warning', async () => {
+  test('blocks invalid period range and requires confirmation dialog when saving Schválené with eligibility warnings', async () => {
+    const confirmSpy = vi.spyOn(confirmService, 'require')
     const toastSpy = vi.spyOn(toastService, 'add')
     const onSwitch = vi.fn<(view: ViewName, data?: unknown) => void>()
 
     mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_sport_child_profiles') return []
       if (cmd === 'get_sport_doklady') return []
       if (cmd === 'add_sport_doklad') return null
       throw new Error(`unexpected invoke ${cmd}`)
@@ -104,6 +130,19 @@ describe('SportDokladyAdd', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Pridať' }))
 
+    // Must require confirmation dialog before invoking add_sport_doklad
+    expect(confirmSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        header: 'Nesplnené zákonné podmienky (§ 152b)',
+        severity: 'warn'
+      })
+    )
+    expect(mockedInvoke).not.toHaveBeenCalledWith('add_sport_doklad', expect.anything())
+
+    await act(async () => {
+      await confirmSpy.mock.calls[0][0].accept?.()
+    })
+
     await waitFor(() =>
       expect(mockedInvoke).toHaveBeenCalledWith(
         'add_sport_doklad',
@@ -121,8 +160,9 @@ describe('SportDokladyAdd', () => {
     expect(onSwitch).toHaveBeenCalledWith('SportDoklady', 10)
   })
 
-  test('submit formats null dates properly', async () => {
+  test('submit formats null dates properly for pending voucher', async () => {
     mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_sport_child_profiles') return []
       if (cmd === 'get_sport_doklady') return []
       if (cmd === 'add_sport_doklad') return null
       throw new Error(`unexpected invoke ${cmd}`)
@@ -151,24 +191,33 @@ describe('SportDokladyAdd', () => {
   })
 
   test('does not emit saved eligibility warning toast when add_sport_doklad fails', async () => {
+    const confirmSpy = vi.spyOn(confirmService, 'require')
     const toastSpy = vi.spyOn(toastService, 'add')
     const onSwitch = vi.fn<(view: ViewName, data?: unknown) => void>()
+    const year = new Date().getFullYear()
 
     mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_sport_child_profiles') return []
       if (cmd === 'get_sport_doklady') return []
       if (cmd === 'add_sport_doklad') throw new Error('db fail')
       throw new Error(`unexpected invoke ${cmd}`)
     })
 
     renderSportAdd(10, onSwitch)
-    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith('get_sport_doklady', { zamId: 10, rok: expect.any(Number) }))
+    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith('get_sport_doklady', { zamId: 10, rok: year }))
 
     const sumaInput = document.getElementById('suma-input') as HTMLInputElement
     fireEvent.focus(sumaInput)
     fireEvent.change(sumaInput, { target: { value: '100' } })
+    fireEvent.change(document.getElementById('datum-input')!, { target: { value: `10.02.${year}` } })
     await selectOption('schvalene', 'Schválené')
 
     fireEvent.click(screen.getByRole('button', { name: 'Pridať' }))
+    expect(confirmSpy).toHaveBeenCalled()
+
+    await act(async () => {
+      await confirmSpy.mock.calls[0][0].accept?.()
+    })
 
     await waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(1))
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }))

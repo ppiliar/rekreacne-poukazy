@@ -14,32 +14,20 @@ async function getDashboardValue(page: Page, labelText: string): Promise<number>
   return parseSkDecimal(valueText)
 }
 
-async function selectDropdownOption(page: Page, dropdownId: string, optionText: string): Promise<void> {
-  const byId = page.locator(dropdownId)
-  if (await byId.count()) {
-    await byId.click()
-  } else {
-    // Fallback: click first combobox on the form.
-    await page.getByRole('combobox').first().click()
-  }
-
-  const roleOption = page.getByRole('option', { name: optionText })
-  if (await roleOption.count()) {
-    await roleOption.first().click()
-    return
-  }
-
-  const panel = page.locator('.p-dropdown-panel:visible, .p-overlay:visible, .p-overlay-content:visible').first()
-  if (await panel.count()) {
-    await panel.getByText(optionText, { exact: true }).first().click()
-    return
-  }
-
-  // Last-resort fallback.
-  await page.locator('.p-dropdown-item', { hasText: optionText }).first().click()
+async function selectOption(page: Page, triggerSelector: string, optionText: string): Promise<void> {
+  await page.locator(triggerSelector).click()
+  await page.getByRole('option', { name: optionText, exact: true }).click()
 }
 
-test('theme toggle updates html attribute', async ({ page }) => {
+async function addEmployee(page: Page, meno: string, priezvisko: string): Promise<void> {
+  await page.getByRole('button', { name: 'Pridať zamestnanca' }).click()
+  await page.getByLabel(/Meno/).fill(meno)
+  await page.getByLabel(/Priezvisko/).fill(priezvisko)
+  await page.getByRole('button', { name: 'Pridať' }).click()
+  await expect(page.locator('main tbody tr', { hasText: priezvisko })).toBeVisible()
+}
+
+test('theme toggle updates html data-theme attribute', async ({ page }) => {
   await page.goto('/')
 
   const html = page.locator('html')
@@ -49,190 +37,326 @@ test('theme toggle updates html attribute', async ({ page }) => {
   const expectedAfterFirstClick = before === 'dark' ? null : 'dark'
 
   await toggleBtn.click()
-  await expect(html).toHaveAttribute('data-theme', expectedAfterFirstClick ?? '')
-    .catch(async () => {
-      const actual = await html.getAttribute('data-theme')
-      expect(actual).toBe(expectedAfterFirstClick)
-    })
-
-  expect(await html.getAttribute('data-theme')).toBe(expectedAfterFirstClick)
+  await expect.poll(() => html.getAttribute('data-theme')).toBe(expectedAfterFirstClick)
 
   await toggleBtn.click()
-  expect(await html.getAttribute('data-theme')).toBe(before)
+  await expect.poll(() => html.getAttribute('data-theme')).toBe(before)
 })
 
-test('add employee then delete employee', async ({ page }) => {
+test('employee add, edit, validation, unsaved-changes guard, and delete', async ({ page }) => {
   await page.goto('/')
 
+  // Validation on empty form + unsaved-changes guard on dirty form
   await page.getByRole('button', { name: 'Pridať zamestnanca' }).click()
+  await page.getByRole('button', { name: 'Pridať' }).click()
+  await expect(page.getByText('Zadajte meno')).toBeVisible()
 
-  await page.getByLabel('Meno').fill('Test')
-  await page.getByLabel('Priezvisko').fill('Používateľ')
+  await page.getByLabel(/Meno/).fill('Dočasný')
+  await page.getByRole('button', { name: 'Späť' }).click()
+  await expect(page.getByRole('alertdialog').getByRole('heading', { name: 'Neuložené zmeny' })).toBeVisible()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Zostať' }).click()
+  await expect(page.getByLabel(/Meno/)).toHaveValue('Dočasný')
 
+  await page.getByLabel(/Priezvisko/).fill('Používateľ')
   await page.getByRole('button', { name: 'Pridať' }).click()
 
-  // Name and surname are rendered in separate columns/cells.
-  await expect(page.getByText('Používateľ')).toBeVisible()
+  const row = page.locator('main tbody tr', { hasText: 'Používateľ' })
+  await expect(row).toBeVisible()
 
-  // Click the trash icon button in the row actions.
-  const row = page.locator('tr', { hasText: 'Používateľ' })
-  await row.locator('.row-actions button').last().click()
+  // Edit employee via accessible action button
+  await row.getByRole('button', { name: 'Upraviť zamestnanca' }).click()
+  await expect(page.getByLabel(/Meno/)).toHaveValue('Dočasný')
+  await page.getByLabel(/Meno/).fill('Upravený')
+  await page.getByRole('button', { name: 'Uložiť' }).click()
 
-  await page.getByRole('button', { name: 'Áno' }).click()
+  const updatedRow = page.locator('main tbody tr', { hasText: 'Upravený' })
+  await expect(updatedRow).toBeVisible()
 
-  await expect(page.getByText('Používateľ')).toHaveCount(0)
+  // Delete employee
+  await updatedRow.getByRole('button', { name: 'Odstrániť zamestnanca' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Odstrániť' }).click()
+  await expect(page.locator('main tbody tr', { hasText: 'Upravený' })).toHaveCount(0)
 })
 
-test('doklady remaining is correct across multiple approved entries', async ({ page }) => {
+test('doklady cap, quick-approve, edit, and sibling recalculation after delete', async ({ page }) => {
+  const year = new Date().getFullYear()
   await page.goto('/')
+  await addEmployee(page, 'E2E', 'Doklady')
 
-  await page.getByRole('button', { name: 'Pridať zamestnanca' }).click()
-  await page.getByLabel('Meno').fill('E2E')
-  await page.getByLabel('Priezvisko').fill('Doklady')
-  await page.getByRole('button', { name: 'Pridať' }).click()
-
-  const employeeRow = page.locator('tr', { hasText: 'Doklady' })
-  await expect(employeeRow).toBeVisible()
-  // Row actions: [doklady, sport, edit, delete]
-  await employeeRow.locator('.row-actions button').nth(0).click()
-
+  const employeeRow = page.locator('main tbody tr', { hasText: 'Doklady' })
+  await employeeRow.getByRole('button', { name: 'Rekreačné doklady' }).click()
   const main = page.locator('main')
 
-  const addDokladApproved = async (suma: number, poznamka: string): Promise<void> => {
+  const addDoklad = async (
+    suma: number,
+    poznamka: string,
+    datum: string,
+    status: 'Schválené' | 'Čakajúce'
+  ): Promise<void> => {
     await page.getByRole('button', { name: 'Pridať doklad' }).click()
-    await page.locator('#suma input, input#suma').first().fill(String(suma))
+    await page.locator('#suma-input').fill(String(suma))
+    if (datum) {
+      await page.locator('#datum-input').fill(datum)
+    }
     await page.locator('#poznamka').fill(poznamka)
-    await selectDropdownOption(page, '#schvalene', 'Schválené')
+    await selectOption(page, '#schvalene', status)
     await page.getByRole('button', { name: 'Pridať' }).click()
   }
 
-  // 1) 100 => 55.00 preplatené, remaining 220.00
-  await addDokladApproved(100, 'E2E Doklad 1')
+  // Validation: Schválené without date is blocked
+  await page.getByRole('button', { name: 'Pridať doklad' }).click()
+  await page.locator('#suma-input').fill('100')
+  await selectOption(page, '#schvalene', 'Schválené')
+  await page.getByRole('button', { name: 'Pridať' }).click()
+  await expect(page.locator('main .field-error', { hasText: /povinné vyplniť dátum/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Späť' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Odísť' }).click()
+
+  // 1) Pending 100 € -> quick approve -> 55 € approved, remaining 220 €
+  await addDoklad(100, 'E2E Doklad 1', `10.01.${year}`, 'Čakajúce')
   await expect(main.getByText('E2E Doklad 1')).toBeVisible()
+  await expect.poll(() => getDashboardValue(page, 'Celkovo preplatené (schválené):')).toBeCloseTo(0, 2)
+
+  const doc1Row = main.locator('tbody tr', { hasText: 'E2E Doklad 1' })
+  await doc1Row.getByRole('button', { name: 'Schváliť doklad' }).click()
   await expect.poll(() => getDashboardValue(page, 'Celkovo preplatené (schválené):')).toBeCloseTo(55, 2)
   await expect.poll(() => getDashboardValue(page, 'Možné preplatiť:')).toBeCloseTo(220, 2)
 
-  // 2) 200 => +110.00, remaining 110.00
-  await addDokladApproved(200, 'E2E Doklad 2')
+  // 2) 200 € approved => +110 €, remaining 110 €
+  await addDoklad(200, 'E2E Doklad 2', `15.02.${year}`, 'Schválené')
   await expect(main.getByText('E2E Doklad 2')).toBeVisible()
   await expect.poll(() => getDashboardValue(page, 'Celkovo preplatené (schválené):')).toBeCloseTo(165, 2)
   await expect.poll(() => getDashboardValue(page, 'Možné preplatiť:')).toBeCloseTo(110, 2)
 
-  // 3) 1000 => requested 550 but capped by remaining 110 => total 275, remaining 0
-  await addDokladApproved(1000, 'E2E Doklad 3')
+  // 3) 1000 € approved => capped at remaining 110 € => total 275 €, remaining 0 €
+  await addDoklad(1000, 'E2E Doklad 3', `20.03.${year}`, 'Schválené')
   await expect(main.getByText('E2E Doklad 3')).toBeVisible()
   await expect.poll(() => getDashboardValue(page, 'Celkovo preplatené (schválené):')).toBeCloseTo(275, 2)
   await expect.poll(() => getDashboardValue(page, 'Možné preplatiť:')).toBeCloseTo(0, 2)
 
-  // Cleanup
-  for (const note of ['E2E Doklad 1', 'E2E Doklad 2', 'E2E Doklad 3']) {
-    const row = main.locator('tr', { hasText: note })
-    await row.locator('.row-actions button').last().click()
-    await page.getByRole('button', { name: 'Áno' }).click()
-    await expect(main.getByText(note)).toHaveCount(0)
-  }
+  // Delete Doklad 2 (110 €) => triggers sibling recalculation confirmation for capped Doklad 3 (110 -> 220)
+  const doc2Row = main.locator('tbody tr', { hasText: 'E2E Doklad 2' })
+  await doc2Row.getByRole('button', { name: 'Odstrániť doklad' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Odstrániť' }).click()
+  await expect(page.getByRole('alertdialog').getByRole('heading', { name: 'Prepočítať zostávajúce doklady?' })).toBeVisible()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Prepočítať' }).click()
+
+  // After recalculating: Doklad 1 (55) + Doklad 3 (220) = 275 €
+  await expect.poll(() => getDashboardValue(page, 'Celkovo preplatené (schválené):')).toBeCloseTo(275, 2)
+
+  // Edit Doklad 1 note & verify persistence
+  await main.locator('tbody tr', { hasText: 'E2E Doklad 1' }).getByRole('button', { name: 'Upraviť doklad' }).click()
+  await page.locator('#poznamka').fill('E2E Doklad 1 Upravený')
+  await page.getByRole('button', { name: 'Uložiť' }).click()
+  await expect(main.getByText('E2E Doklad 1 Upravený')).toBeVisible()
 })
 
-test('sport doklady remaining is correct across multiple approved entries', async ({ page }) => {
+test('sport doklady eligibility confirmation, child profile autofill, edit, and cap calculation', async ({ page }) => {
+  const year = new Date().getFullYear()
   await page.goto('/')
+  await addEmployee(page, 'E2E', 'Sport')
 
-  await page.getByRole('button', { name: 'Pridať zamestnanca' }).click()
-  await page.getByLabel('Meno').fill('E2E')
-  await page.getByLabel('Priezvisko').fill('Sport')
-  await page.getByRole('button', { name: 'Pridať' }).click()
-
-  const employeeRow = page.locator('tr', { hasText: 'Sport' })
-  await expect(employeeRow).toBeVisible()
-  // Row actions: [doklady, sport, edit, delete]
-  await employeeRow.locator('.row-actions button').nth(1).click()
-
+  const employeeRow = page.locator('main tbody tr', { hasText: 'Sport' })
+  await employeeRow.getByRole('button', { name: 'Športové doklady' }).click()
   const main = page.locator('main')
 
-  const addSportDokladApproved = async (suma: number, poznamka: string, dietaMeno: string): Promise<void> => {
-    await page.getByRole('button', { name: 'Pridať doklad' }).click()
+  // 1) Add first sport voucher with eligibility warning (clenstvo6m unchecked) -> confirm dialog required
+  await page.getByRole('button', { name: 'Pridať doklad' }).click()
+  // Untouched form hides eligibility alert initially
+  await expect(page.locator('.eligibility-warning')).toHaveCount(0)
 
-    await page.locator('#dieta_meno').fill(dietaMeno)
-    await page.locator('#dieta_priezvisko').fill('Tester')
-    await page.locator('#organizacia').fill('Klub')
-    await page.locator('#suma input, input#suma').first().fill(String(suma))
-    await page.locator('#poznamka').fill(poznamka)
+  await page.locator('#dieta_meno').fill('Janko')
+  await page.locator('#dieta_priezvisko').fill('Tester')
+  await page.locator('#dieta_datum-input').fill('15.05.2014')
+  await page.locator('#organizacia').fill('ŠK Slovan')
+  await page.locator('#suma-input').fill('100')
+  await page.locator('#datum-input').fill(`10.02.${year}`)
+  await page.locator('#poznamka').fill('E2E Sport 1')
+  await selectOption(page, '#schvalene', 'Schválené')
 
-    await selectDropdownOption(page, '#schvalene', 'Schválené')
+  // Period validation: Od > Do blocked
+  await page.locator('#obdobie_od-input').fill(`01.06.${year}`)
+  await page.locator('#obdobie_do-input').fill(`01.01.${year}`)
+  await page.getByRole('button', { name: 'Pridať' }).click()
+  await expect(page.locator('main .field-error', { hasText: /Obdobie od nesmie byť neskôr/ }).first()).toBeVisible()
 
-    await page.getByRole('button', { name: 'Pridať' }).click()
-  }
+  // Fix period -> triggers § 152b eligibility confirm dialog
+  await page.locator('#obdobie_od-input').fill(`01.01.${year}`)
+  await page.locator('#obdobie_do-input').fill(`01.06.${year}`)
+  await page.getByRole('button', { name: 'Pridať' }).click()
+  await expect(page.getByRole('alertdialog').getByRole('heading', { name: 'Nesplnené zákonné podmienky (§ 152b)' })).toBeVisible()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Napriek tomu uložiť' }).click()
 
-  // 1) 100 => 55 approved, remaining 220
-  await addSportDokladApproved(100, 'E2E Sport 1', 'Janko1')
   await expect(main.getByText('E2E Sport 1')).toBeVisible()
   await expect.poll(() => getDashboardValue(page, 'Celkovo preplatené (schválené):')).toBeCloseTo(55, 2)
   await expect.poll(() => getDashboardValue(page, 'Možné preplatiť:')).toBeCloseTo(220, 2)
 
-  // 2) 200 => +110 approved, remaining 110
-  await addSportDokladApproved(200, 'E2E Sport 2', 'Janko2')
-  await expect(main.getByText('E2E Sport 2')).toBeVisible()
-  await expect.poll(() => getDashboardValue(page, 'Celkovo preplatené (schválené):')).toBeCloseTo(165, 2)
-  await expect.poll(() => getDashboardValue(page, 'Možné preplatiť:')).toBeCloseTo(110, 2)
+  // 2) Add second sport voucher using 1-click child profile autofill chip + check clenstvo6m -> no confirm dialog
+  await page.getByRole('button', { name: 'Pridať doklad' }).click()
+  await page.getByRole('button', { name: 'Janko Tester – ŠK Slovan' }).click()
+  await expect(page.locator('#dieta_meno')).toHaveValue('Janko')
+  await expect(page.locator('#organizacia')).toHaveValue('ŠK Slovan')
 
-  // 3) 1000 => capped by remaining 110 => total 275, remaining 0
-  await addSportDokladApproved(1000, 'E2E Sport 3', 'Janko3')
-  await expect(main.getByText('E2E Sport 3')).toBeVisible()
+  await page.locator('#clenstvo').click()
+  await page.locator('#suma-input').fill('500')
+  await page.locator('#datum-input').fill(`15.03.${year}`)
+  await page.locator('#poznamka').fill('E2E Sport 2')
+  await selectOption(page, '#schvalene', 'Schválené')
+  await page.getByRole('button', { name: 'Pridať' }).click()
+
+  await expect(main.getByText('E2E Sport 2')).toBeVisible()
   await expect.poll(() => getDashboardValue(page, 'Celkovo preplatené (schválené):')).toBeCloseTo(275, 2)
   await expect.poll(() => getDashboardValue(page, 'Možné preplatiť:')).toBeCloseTo(0, 2)
 
-  // Cleanup
-  for (const note of ['E2E Sport 1', 'E2E Sport 2', 'E2E Sport 3']) {
-    const row = main.locator('tr', { hasText: note })
-    await row.locator('.row-actions button').last().click()
-    await page.getByRole('button', { name: 'Áno' }).click()
-    await expect(main.getByText(note)).toHaveCount(0)
-  }
+  // Edit Sport 2 -> verify edit works cleanly without zamId drift
+  await main.locator('tbody tr', { hasText: 'E2E Sport 2' }).getByRole('button', { name: 'Upraviť doklad' }).click()
+  await page.locator('#poznamka').fill('E2E Sport 2 Upravený')
+  await page.getByRole('button', { name: 'Uložiť' }).click()
+  await expect(main.getByText('E2E Sport 2 Upravený')).toBeVisible()
 })
 
-test('archive preserves vouchers and report totals and supports restore', async ({ page }) => {
+test('archive enforces read-only vouchers, preserves reports, supports monthly report, Excel export, and drill-down', async ({ page }) => {
+  const year = new Date().getFullYear()
   await page.goto('/')
+  await addEmployee(page, 'Archiv', 'Tester')
 
-  await page.getByRole('button', { name: 'Pridať zamestnanca' }).click()
-  await page.getByLabel('Meno').fill('Archiv')
-  await page.getByLabel('Priezvisko').fill('Tester')
-  await page.getByRole('button', { name: 'Pridať' }).click()
-
-  const row = page.locator('tr', { hasText: 'Tester' })
-  await row.locator('.row-actions button').nth(0).click()
+  const row = page.locator('main tbody tr', { hasText: 'Tester' })
+  await row.getByRole('button', { name: 'Rekreačné doklady' }).click()
 
   await page.getByRole('button', { name: 'Pridať doklad' }).click()
-  await page.locator('#suma input, input#suma').first().fill('100')
+  await page.locator('#suma-input').fill('100')
+  await page.locator('#datum-input').fill(`15.04.${year}`)
   await page.locator('#poznamka').fill('Archived Voucher')
-  await selectDropdownOption(page, '#schvalene', 'Schválené')
+  await selectOption(page, '#schvalene', 'Schválené')
   await page.getByRole('button', { name: 'Pridať' }).click()
   await expect(page.locator('main').getByText('Archived Voucher')).toBeVisible()
 
   await page.getByRole('button', { name: 'Späť' }).click()
 
   // Employee with vouchers cannot be deleted, only archived
-  const rowWithVoucher = page.locator('tr', { hasText: 'Tester' })
+  const rowWithVoucher = page.locator('main tbody tr', { hasText: 'Tester' })
   await expect(rowWithVoucher.getByRole('button', { name: 'Odstrániť zamestnanca' })).toHaveCount(0)
   await rowWithVoucher.getByRole('button', { name: 'Archivovať zamestnanca' }).click()
-  await page.getByRole('button', { name: 'Archivovať' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archivovať' }).click()
 
   // Hidden from active list, present in archived filter
-  await expect(page.locator('tr', { hasText: 'Tester' })).toHaveCount(0)
+  await expect(page.locator('main tbody tr', { hasText: 'Tester' })).toHaveCount(0)
   await page.getByRole('button', { name: /Archivovaní/ }).click()
-  await expect(page.locator('tr', { hasText: 'Tester' })).toBeVisible()
+  const archivedRow = page.locator('main tbody tr', { hasText: 'Tester' })
+  await expect(archivedRow).toBeVisible()
 
-  // Report still includes the archived employee's paid voucher
+  // Open archived employee's vouchers -> Add, Edit, Delete are ALL disabled
+  await archivedRow.getByRole('button', { name: 'Rekreačné doklady' }).click()
+  await expect(page.locator('main .archived-banner')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Pridať doklad' })).toBeDisabled()
+  const voucherRow = page.locator('main tbody tr', { hasText: 'Archived Voucher' })
+  await expect(voucherRow.getByRole('button', { name: 'Upraviť doklad' })).toBeDisabled()
+  await expect(voucherRow.getByRole('button', { name: 'Odstrániť doklad' })).toBeDisabled()
+
+  // Go back and check Yearly + Monthly Reports + CSV export + Drill-down
+  await page.getByRole('button', { name: 'Späť' }).click()
   await page.getByRole('button', { name: 'Reporty' }).click()
   await expect(page.locator('main')).toContainText('Tester')
   await expect(page.locator('main')).toContainText('55,00 €')
 
-  // Restore employee and verify voucher is intact
-  await page.getByRole('button', { name: 'Späť' }).click()
-  await page.getByRole('button', { name: /Archivovaní/ }).click()
-  await page.locator('tr', { hasText: 'Tester' }).getByRole('button', { name: 'Obnoviť zamestnanca' }).click()
+  await selectOption(page, '#report-period-type', 'Mesačný')
+  await selectOption(page, '#report-mesiac', 'Apríl')
+  await expect(page.locator('main')).toContainText('Tester')
+  await expect(page.locator('main')).toContainText('55,00 €')
 
-  await page.getByRole('button', { name: /Aktívni/ }).click()
-  const restoredRow = page.locator('tr', { hasText: 'Tester' })
-  await expect(restoredRow).toBeVisible()
-  await restoredRow.locator('.row-actions button').nth(0).click()
+  // Excel export works via Rust command mock
+  await page.getByRole('button', { name: 'Export Excel' }).click()
+  await expect(page.locator('.ui-toast-desc', { hasText: 'Report bol exportovaný do Excelu.' })).toBeVisible()
+
+  // Click report row -> drills down into employee's Doklady
+  await page.locator('main tbody tr', { hasText: 'Tester' }).click()
   await expect(page.locator('main').getByText('Archived Voucher')).toBeVisible()
+
+  // Restore employee directly from archived banner
+  await page.getByRole('button', { name: 'Obnoviť zamestnanca' }).click()
+  await expect(page.getByRole('button', { name: 'Pridať doklad' })).toBeEnabled()
+  await expect(voucherRow.getByRole('button', { name: 'Upraviť doklad' })).toBeEnabled()
+})
+
+test('shared year persists across Rekreačné ↔ Športové and backup/restore flow works', async ({ page }) => {
+  const prevYear = new Date().getFullYear() - 1
+  await page.goto('/')
+  await addEmployee(page, 'Záloha', 'Kováč')
+
+  // Export backup with Kováč present
+  await page.getByRole('button', { name: 'Záloha' }).click()
+  await page.getByRole('menuitem', { name: 'Exportovať zálohu' }).click()
+  await expect(page.locator('.ui-toast-desc', { hasText: 'Záloha databázy bola exportovaná' })).toBeVisible()
+
+  // Add voucher in previous year and verify switching to Športové keeps previous year
+  const row = page.locator('main tbody tr', { hasText: 'Kováč' })
+  await row.getByRole('button', { name: 'Rekreačné doklady' }).click()
+  await page.getByRole('button', { name: 'Pridať doklad' }).click()
+  await page.locator('#rok-input').fill(String(prevYear))
+  await page.locator('#suma-input').fill('100')
+  await page.locator('#datum-input').fill(`12.05.${prevYear}`)
+  await page.locator('#poznamka').fill('Minulý rok')
+  await selectOption(page, '#schvalene', 'Schválené')
+  await page.getByRole('button', { name: 'Pridať' }).click()
+
+  // Returns directly to prevYear showing the saved voucher
+  await expect(page.locator('main').getByText('Minulý rok')).toBeVisible()
+  await expect(page.locator('#rok-filter')).toContainText(String(prevYear))
+
+  // Toggle to Športové keeps prevYear selected (shared employee scope)
+  await page.getByRole('button', { name: 'Športové' }).click()
+  await expect(page.locator('#sport-rok-filter')).toContainText(String(prevYear))
+
+  // Return home, add a second employee, then restore backup -> second employee disappears
+  await page.getByRole('button', { name: 'Späť' }).click()
+  await addEmployee(page, 'Nový', 'PoZalohe')
+  await expect(page.locator('main tbody tr', { hasText: 'PoZalohe' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Záloha' }).click()
+  await page.getByRole('menuitem', { name: 'Obnoviť zo zálohy' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Obnoviť' }).click()
+  await expect(page.locator('.ui-toast-desc', { hasText: 'Databáza bola obnovená zo zálohy' })).toBeVisible()
+  await expect(page.locator('main tbody tr', { hasText: 'Kováč' })).toBeVisible()
+  await expect(page.locator('main tbody tr', { hasText: 'PoZalohe' })).toHaveCount(0)
+})
+
+test('mass employee import modal downloads template, previews duplicates/sheets, and imports valid employees', async ({ page }) => {
+  await page.goto('/')
+  await addEmployee(page, 'Existujúci', 'Zamestnanec')
+
+  // Open mass import modal
+  await page.getByRole('button', { name: 'Importovať' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('heading', { name: 'Hromadný import zamestnancov' })).toBeVisible()
+
+  // Download .xlsx template
+  await dialog.getByRole('button', { name: 'Stiahnuť šablónu (.xlsx)' }).click()
+  await expect(page.locator('.ui-toast-desc', { hasText: 'sablona_zamestnanci.xlsx' })).toBeVisible()
+
+  // Pick file -> verify preview summary & badges (2 valid: Mária Kováčová, Tomáš Horváth; 2 duplicates: in-file + active; 1 invalid)
+  await dialog.getByRole('button', { name: 'Vybrať súbor' }).click()
+  await expect(dialog.getByText('zamestnanci_import.xlsx')).toBeVisible()
+  await expect(dialog.getByText('Na import: 2')).toBeVisible()
+  await expect(dialog.getByText('Duplicitní: 2')).toBeVisible()
+  await expect(dialog.getByText('Chybné: 1')).toBeVisible()
+
+  // Filter tabs work
+  await dialog.getByRole('button', { name: 'Na import (2)' }).click()
+  await expect(dialog.locator('tbody tr')).toHaveCount(2)
+  await dialog.getByRole('button', { name: 'Preskočené (3)' }).click()
+  await expect(dialog.locator('tbody tr')).toHaveCount(3)
+  await dialog.getByRole('button', { name: 'Všetky (5)' }).click()
+
+  // Switch sheet to Brigádnici and back to Zamestnanci
+  await selectOption(page, '#import-sheet-select', 'Brigádnici')
+  await expect(dialog.getByText('Filip')).toBeVisible()
+  await expect(dialog.getByText('Zuzana')).toBeVisible()
+  await selectOption(page, '#import-sheet-select', 'Zamestnanci')
+  await expect(dialog.getByText('Kováčová').first()).toBeVisible()
+
+  // Commit import -> toast + employees appear in main table
+  await dialog.getByRole('button', { name: 'Importovať (2)' }).click()
+  await expect(page.locator('.ui-toast-desc', { hasText: 'Importovaných: 2 zamestnanci' })).toBeVisible()
+  await expect(page.locator('main tbody tr', { hasText: 'Kováčová' })).toBeVisible()
+  await expect(page.locator('main tbody tr', { hasText: 'Horváth' })).toBeVisible()
 })

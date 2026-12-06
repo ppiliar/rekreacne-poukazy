@@ -16,12 +16,6 @@ export function fromCents(cents: number): number {
   return cents / 100
 }
 
-export function round2(value: number): number {
-  const num = Number(value)
-  if (!Number.isFinite(num) || num === 0) return 0
-  return (Math.sign(num) * Math.round((Math.abs(num) + Number.EPSILON) * 100)) / 100
-}
-
 export function computePreplatene(
   suma: NumericInput,
   existingApprovedSum: NumericInput,

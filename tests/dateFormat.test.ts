@@ -10,12 +10,24 @@ describe('dateFormat', () => {
       expect(parseDate(undefined)).toBe(null)
     })
 
-    test('parses DD.MM.YYYY and DD/MM/YYYY formats correctly', () => {
+    test('parses DD.MM.YYYY, Slovak spaced DD. MM. YYYY, and DD/MM/YYYY formats correctly', () => {
       const dot = parseDate('25.12.2024')!
       expect(dot).toBeInstanceOf(Date)
       expect(dot.getFullYear()).toBe(2024)
       expect(dot.getMonth()).toBe(11)
       expect(dot.getDate()).toBe(25)
+
+      const spaced = parseDate('15. 03. 2025')!
+      expect(spaced).toBeInstanceOf(Date)
+      expect(spaced.getFullYear()).toBe(2025)
+      expect(spaced.getMonth()).toBe(2)
+      expect(spaced.getDate()).toBe(15)
+
+      const spacedSingle = parseDate('5. 2. 2025')!
+      expect(spacedSingle).toBeInstanceOf(Date)
+      expect(spacedSingle.getFullYear()).toBe(2025)
+      expect(spacedSingle.getMonth()).toBe(1)
+      expect(spacedSingle.getDate()).toBe(5)
 
       const slash = parseDate('15/02/2025')!
       expect(slash).toBeInstanceOf(Date)
@@ -76,6 +88,7 @@ describe('dateFormat', () => {
     test('formats date strings to ISO format', () => {
       expect(formatDate('2024-12-25')).toBe('2024-12-25')
       expect(formatDate('5.3.2024')).toBe('2024-03-05')
+      expect(formatDate('5. 3. 2024')).toBe('2024-03-05')
     })
 
     test('returns null for invalid date values', () => {
@@ -136,9 +149,13 @@ describe('dateFormat', () => {
       expect(formatDateRange(null, null)).toBe('-')
     })
 
-    test('returns single date when only one is provided', () => {
-      expect(formatDateRange('2024-12-25', '')).toBe('25.12.2024')
-      expect(formatDateRange('', '2024-12-25')).toBe('25.12.2024')
+    test('returns prefixed date when only one side is provided', () => {
+      expect(formatDateRange('2024-12-25', '')).toBe('od 25.12.2024')
+      expect(formatDateRange('', '2024-12-25')).toBe('do 25.12.2024')
+    })
+
+    test('formats same-day range as single date', () => {
+      expect(formatDateRange('2025-07-10', '2025-07-10')).toBe('10.07.2025')
     })
 
     test('formats same-year different-month range', () => {

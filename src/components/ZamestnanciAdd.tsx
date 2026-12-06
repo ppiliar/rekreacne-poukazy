@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowLeft as ArrowLeftIcon } from 'lucide-react'
+import { useAppContext } from '../context/AppContext'
 import { ThemeToggle } from './ThemeToggle'
 import { UiButton } from './ui/UiButton'
 import { UiInput } from './ui/UiInput'
@@ -13,26 +14,50 @@ export interface ZamestnanciAddProps {
 }
 
 export function ZamestnanciAdd({ onSwitch }: ZamestnanciAddProps) {
+  const { setBeforeNavigate } = useAppContext()
+
   const [meno, setMeno] = useState('')
   const [priezvisko, setPriezvisko] = useState('')
   const [errors, setErrors] = useState({ meno: '', priezvisko: '' })
   const [submitting, setSubmitting] = useState(false)
-  const initialSnapshotRef = useRef(JSON.stringify({ meno: '', priezvisko: '' }))
+  const [initialSnapshot] = useState(() => JSON.stringify({ meno: '', priezvisko: '' }))
+  const isDirty = JSON.stringify({ meno, priezvisko }) !== initialSnapshot
+  const isDirtyRef = useRef(isDirty)
+
+  useEffect(() => {
+    isDirtyRef.current = isDirty
+  }, [isDirty])
 
   useEffect(() => {
     document.getElementById('meno')?.focus()
   }, [])
 
+  useEffect(() => {
+    setBeforeNavigate(() => {
+      if (!isDirtyRef.current) return true
+      return new Promise<boolean>(resolve => {
+        confirmService.require({
+          header: 'Neuložené zmeny',
+          message: 'Máte neuložené zmeny. Naozaj chcete odísť?',
+          acceptLabel: 'Odísť',
+          rejectLabel: 'Zostať',
+          severity: 'danger',
+          accept: () => resolve(true),
+          reject: () => resolve(false)
+        })
+      })
+    })
+    return () => setBeforeNavigate(null)
+  }, [setBeforeNavigate])
+
   const back = (force = false) => {
-    const isDirty = JSON.stringify({ meno, priezvisko }) !== initialSnapshotRef.current
     if (!force && isDirty) {
       confirmService.require({
         header: 'Neuložené zmeny',
         message: 'Máte neuložené zmeny. Naozaj chcete odísť?',
         acceptLabel: 'Odísť',
         rejectLabel: 'Zostať',
-        acceptClass: 'p-button-danger',
-        rejectClass: 'p-button-secondary',
+        severity: 'danger',
         accept: () => {
           onSwitch('Zamestnanci')
         }
@@ -69,14 +94,14 @@ export function ZamestnanciAdd({ onSwitch }: ZamestnanciAddProps) {
       back(true)
     } catch (error) {
       const msg = String(error)
-      if (msg.includes('in archive')) {
+      if (msg.includes('v archíve') || msg.includes('in archive')) {
         toastService.add({
           severity: 'error',
           summary: 'Chyba',
           detail: 'Tento zamestnanec už existuje v archíve. Obnovte ho v zozname archivovaných zamestnancov.',
           life: 4500
         })
-      } else if (msg.includes('already exists') || msg.includes('QueryReturned')) {
+      } else if (msg.includes('už existuje') || msg.includes('already exists')) {
         toastService.add({ severity: 'error', summary: 'Chyba', detail: 'Tento zamestnanec už existuje', life: 3500 })
       } else {
         toastService.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri pridávaní: ' + msg, life: 4000 })

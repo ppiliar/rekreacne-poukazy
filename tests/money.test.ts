@@ -1,17 +1,10 @@
 import { describe, expect, test } from 'vitest'
-import { computePreplatene, fromCents, round2, toCents } from '../src/utils/money'
+import { computePreplatene, fromCents, toCents } from '../src/utils/money'
 
 describe('money', () => {
-  test('round2 handles scientific notation and negative values without NaN', () => {
-    expect(round2(1e-7)).toBe(0)
-    expect(round2(275 - 274.99999999999994)).toBe(0)
-    expect(round2(1.005)).toBe(1.01)
-    expect(round2(-1.005)).toBe(-1.01)
-    expect(round2(NaN)).toBe(0)
-  })
-
   test('toCents and fromCents convert cleanly', () => {
     expect(toCents('19,99')).toBe(1999)
+    expect(toCents('1,234.56')).toBe(123456)
     expect(fromCents(1999)).toBe(19.99)
   })
 

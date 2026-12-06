@@ -18,14 +18,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
-serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-log = "2.10.2"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
 rusqlite_migration = "2.9"
+calamine = "0.39"
 
 [features]
 # Portable build: database is stored next to the executable.
@@ -34,3 +34,8 @@ portable = []
 [profile.dev]
 opt-level = 0
 debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1

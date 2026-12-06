@@ -1,9 +1,13 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { DropdownMenu } from 'radix-ui'
 
 export interface DropdownMenuOption {
   label: string
   command: () => void
+  icon?: ReactNode
+  disabled?: boolean
+  destructive?: boolean
+  separatorBefore?: boolean
 }
 
 export interface UiDropdownMenuProps {
@@ -20,9 +24,25 @@ export function UiDropdownMenu({ items, open, onOpenChange, trigger }: UiDropdow
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="ui-dropdown-content" align="end" sideOffset={6}>
           {items.map((item, idx) => (
-            <DropdownMenu.Item key={idx} className="ui-dropdown-item" onSelect={() => item.command()}>
-              {item.label}
-            </DropdownMenu.Item>
+            <Fragment key={`${item.label}-${idx}`}>
+              {item.separatorBefore && <DropdownMenu.Separator className="ui-dropdown-separator" />}
+              <DropdownMenu.Item
+                disabled={item.disabled}
+                className={`ui-dropdown-item${item.destructive ? ' ui-dropdown-item--destructive' : ''}`}
+                onSelect={() => {
+                  if (!item.disabled) {
+                    item.command()
+                  }
+                }}
+              >
+                {item.icon && (
+                  <span className="ui-dropdown-icon" aria-hidden="true">
+                    {item.icon}
+                  </span>
+                )}
+                <span>{item.label}</span>
+              </DropdownMenu.Item>
+            </Fragment>
           ))}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

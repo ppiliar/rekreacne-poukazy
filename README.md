@@ -87,7 +87,7 @@ See [RELEASING.md](RELEASING.md) for version bumping and publishing releases.
 
 The app writes rotating support logs in release builds.
 
-- **Windows (installed build):** `%LOCALAPPDATA%\\com.rekre\\logs\\support*.log`
+- **Windows (installed build):** `%LOCALAPPDATA%\\app.rekreacne-poukazy\\logs\\support*.log`
 - **Portable build:** `support*.log` is written next to the portable `.exe`.
 
 For troubleshooting from a user machine:

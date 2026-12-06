@@ -10,8 +10,11 @@ export interface Zamestnanec {
   ID: number
   Meno: string
   Priezvisko: string
-  Archivovany?: number
-  DokladyCount?: number
+  Archivovany: number
+  DokladyCount: number
+  RekrePreplateneRok?: number
+  SportPreplateneRok?: number
+  CakajuceCount?: number
 }
 
 export interface Doklad {
@@ -44,16 +47,23 @@ export interface SportDoklad {
   TrvalyPobytSR: number
 }
 
-export interface Rok {
-  Rok: number
+export interface SportChildProfile {
+  DietaMeno: string | null
+  DietaPriezvisko: string | null
+  DietaDatumNarodenia: string | null
+  OrganizaciaNazov: string | null
+  Clenstvo6M: number
+  TrvalyPobytSR: number
 }
 
-export interface ZamestnanecReportRow {
-  ID: number
-  Meno: string
-  Priezvisko: string
-  TotalSuma: number
-  TotalPreplatene: number
+export interface RecalcPreview {
+  affectedCount: number
+  currentTotal: number
+  recalculatedTotal: number
+}
+
+export interface Rok {
+  Rok: number
 }
 
 export interface ReportRow {
@@ -62,6 +72,13 @@ export interface ReportRow {
   Priezvisko: string
   TotalPreplatene: number
   DokladyCount: number
+}
+
+export interface ReportsFilterState {
+  docType: 'doklady' | 'sport'
+  periodType: 'year' | 'month'
+  rok: number | null
+  mesiac: number
 }
 
 export interface DokladEditPayload {
@@ -81,6 +98,19 @@ export type ViewName =
   | 'SportDokladyEdit'
   | 'Reports'
 
+export interface ViewPayloadMap {
+  Zamestnanci: undefined
+  ZamestnanciAdd: undefined
+  ZamestnanciEdit: number | string
+  Doklady: number | string
+  DokladyAdd: number | string
+  DokladyEdit: DokladEditPayload
+  SportDoklady: number | string
+  SportDokladyAdd: number | string
+  SportDokladyEdit: DokladEditPayload
+  Reports: undefined
+}
+
 export type NumericInput = number | string | null | undefined
 
 export type DateInput = Date | string | null | undefined
@@ -91,7 +121,52 @@ export interface UiState {
   zamestnanciSearch: string
   zamestnanciFilter: EmployeeFilter
   zamestnanciSortField: string
-  zamestnanciSortOrder: number
+  zamestnanciSortOrder: 1 | -1
   selectedRokByScope: Record<string, number>
   currentEmployee: Zamestnanec | null
+  reportsFilter: ReportsFilterState
+}
+
+export type ImportRowStatus =
+  | 'valid'
+  | 'duplicate_active'
+  | 'duplicate_archived'
+  | 'duplicate_in_file'
+  | 'invalid'
+
+export interface ImportPreviewRow {
+  rowNumber: number
+  meno: string
+  priezvisko: string
+  status: ImportRowStatus
+  reason: string | null
+}
+
+export interface ImportSummary {
+  validCount: number
+  duplicateActiveCount: number
+  duplicateArchivedCount: number
+  duplicateInFileCount: number
+  invalidCount: number
+}
+
+export interface ImportFilePreview {
+  fileName: string
+  sheetNames: string[]
+  selectedSheet: string
+  headers: string[]
+  detectedMenoCol: number | null
+  detectedPriezviskoCol: number | null
+  hasHeaderRow: boolean
+  totalRows: number
+  rows: ImportPreviewRow[]
+  summary: ImportSummary
+}
+
+export interface ImportCommitResult {
+  importedCount: number
+  skippedDuplicateActive: number
+  skippedDuplicateArchived: number
+  skippedDuplicateInFile: number
+  skippedInvalid: number
 }

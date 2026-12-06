@@ -12,11 +12,22 @@ import { UiSelect } from './ui/UiSelect'
 import { UiTextarea } from './ui/UiTextarea'
 import { confirmService } from '../utils/confirm'
 import { formatDate, parseDate } from '../utils/dateFormat'
-import { MAX_PREPLATENIE, MAX_PREPLATENIE_CENTS, computePreplatene, fromCents, toCents } from '../utils/money'
+import {
+  MAX_PREPLATENIE,
+  MAX_PREPLATENIE_CENTS,
+  PREPLATENIE_RATE_PERCENT,
+  computePreplatene,
+  fromCents,
+  toCents
+} from '../utils/money'
 import { formatDecimal, parseDecimal } from '../utils/numberFormat'
-import { getSportEligibilityWarnings, validateSportStructure } from '../utils/sportValidation'
+import {
+  getSportEligibilityWarnings,
+  validateSportStructureWithField,
+  type SportValidationField
+} from '../utils/sportValidation'
 import { toastService } from '../utils/toast'
-import type { ApprovalStatus, SportDoklad, ViewName } from '../types/models'
+import type { ApprovalStatus, SportChildProfile, SportDoklad, ViewName } from '../types/models'
 
 export interface SportDokladyAddProps {
   compData?: number | string
@@ -41,6 +52,22 @@ interface SportFormState {
 
 const schvaleneOptions: ApprovalStatus[] = ['Schválené', 'Čakajúce', 'Zamietnuté']
 
+const fieldInputIdMap: Record<SportValidationField, string> = {
+  suma: 'suma-input',
+  rok: 'rok-input',
+  dietaDatumNarodenia: 'dieta_datum-input',
+  obdobieOd: 'obdobie_od-input',
+  obdobieDo: 'obdobie_do-input',
+  datum: 'datum-input'
+}
+
+const fieldDateErrorLabel: Partial<Record<SportValidationField, string>> = {
+  dietaDatumNarodenia: 'Zadajte platný dátum narodenia dieťaťa (dd.mm.rrrr)',
+  obdobieOd: 'Zadajte platný dátum začiatku obdobia (dd.mm.rrrr)',
+  obdobieDo: 'Zadajte platný dátum konca obdobia (dd.mm.rrrr)',
+  datum: 'Zadajte platný dátum dokladu (dd.mm.rrrr)'
+}
+
 function makeSnapshot(form: SportFormState): string {
   return JSON.stringify({
     dietaMeno: form.dietaMeno,
@@ -59,8 +86,19 @@ function makeSnapshot(form: SportFormState): string {
   })
 }
 
+function formatProfileLabel(profile: SportChildProfile): string {
+  const childName = `${profile.DietaMeno ?? ''} ${profile.DietaPriezvisko ?? ''}`.trim()
+  const org = (profile.OrganizaciaNazov ?? '').trim()
+  if (childName && org) return `${childName} – ${org}`
+  return childName || org || 'Predchádzajúci profil'
+}
+
 export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
-  const { getUiState } = useAppContext()
+  const { getUiState, setSelectedRok, setBeforeNavigate } = useAppContext()
+
+  const zamId = Number(compData)
+  const isValidZamId = Number.isInteger(zamId)
+  const scopeKey = `employee:${zamId}`
 
   const [form, setForm] = useState<SportFormState>(() => ({
     dietaMeno: '',
@@ -75,7 +113,7 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
     datum: null,
     schvalene: 'Čakajúce',
     poznamka: '',
-    rok: getUiState().selectedRokByScope[`sport:${compData}`] ?? new Date().getFullYear()
+    rok: getUiState().selectedRokByScope[scopeKey] ?? new Date().getFullYear()
   }))
 
   const [errors, setErrors] = useState({
@@ -87,44 +125,111 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
     rok: ''
   })
 
+  const [childProfiles, setChildProfiles] = useState<SportChildProfile[]>([])
+  const [eligibilityTouched, setEligibilityTouched] = useState(false)
   const [existingPreplateneSchvaleneSum, setExistingPreplateneSchvaleneSum] = useState(0)
+  const [existingLoadError, setExistingLoadError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [initialSnapshot] = useState(() => makeSnapshot(form))
   const existingLoadRequestIdRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  const isDirty = makeSnapshot(form) !== initialSnapshot
+  const isDirtyRef = useRef(isDirty)
 
   useEffect(() => {
-    const rokNum = Number(form.rok)
-    if (!Number.isInteger(rokNum) || rokNum < 1900 || rokNum > 2100) {
-      return
-    }
+    isDirtyRef.current = isDirty
+  }, [isDirty])
 
-    const requestId = ++existingLoadRequestIdRef.current
-    invoke<SportDoklad[]>('get_sport_doklady', { zamId: compData, rok: rokNum })
-      .then(doklady => {
-        if (requestId !== existingLoadRequestIdRef.current) return
-        const approvedCents = doklady
-          .filter(d => d.Schvalene === 'Schválené')
-          .reduce((sum, doc) => sum + toCents(doc.Preplatene), 0)
-        setExistingPreplateneSchvaleneSum(fromCents(approvedCents))
+  useEffect(() => {
+    mountedRef.current = true
+    document.getElementById('rok-input')?.focus()
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    setBeforeNavigate(() => {
+      if (!isDirtyRef.current) return true
+      return new Promise<boolean>(resolve => {
+        confirmService.require({
+          header: 'Neuložené zmeny',
+          message: 'Máte neuložené zmeny. Naozaj chcete odísť?',
+          acceptLabel: 'Odísť',
+          rejectLabel: 'Zostať',
+          severity: 'danger',
+          accept: () => resolve(true),
+          reject: () => resolve(false)
+        })
+      })
+    })
+    return () => setBeforeNavigate(null)
+  }, [setBeforeNavigate])
+
+  useEffect(() => {
+    if (!isValidZamId) return
+    let cancelled = false
+    invoke<SportChildProfile[]>('get_sport_child_profiles', { zamId })
+      .then(profiles => {
+        if (!cancelled && Array.isArray(profiles)) {
+          setChildProfiles(profiles)
+        }
       })
       .catch(() => {
-        if (requestId !== existingLoadRequestIdRef.current) return
-        setExistingPreplateneSchvaleneSum(0)
+        // Autofill profiles are optional; ignore errors.
       })
-  }, [compData, form.rok])
-
-  const [employeeName] = useState(() => {
-    const emp = getUiState().currentEmployee
-    if (!emp || emp.ID !== Number(compData)) return ''
-    return `${emp.Meno} ${emp.Priezvisko}`.trim()
-  })
+    return () => {
+      cancelled = true
+    }
+  }, [isValidZamId, zamId])
 
   const isRokValid = useMemo(() => {
     const rokNum = Number(form.rok)
     return Number.isInteger(rokNum) && rokNum >= 1900 && rokNum <= 2100
   }, [form.rok])
 
-  const effectiveExistingSum = isRokValid ? existingPreplateneSchvaleneSum : 0
+  useEffect(() => {
+    const rokNum = Number(form.rok)
+    if (!isValidZamId || !Number.isInteger(rokNum) || rokNum < 1900 || rokNum > 2100) {
+      return
+    }
+
+    let cancelled = false
+    const requestId = ++existingLoadRequestIdRef.current
+
+    invoke<SportDoklad[]>('get_sport_doklady', { zamId, rok: rokNum })
+      .then(doklady => {
+        if (cancelled || requestId !== existingLoadRequestIdRef.current) return
+        const approvedCents = doklady
+          .filter(d => d.Schvalene === 'Schválené')
+          .reduce((sum, doc) => sum + toCents(doc.Preplatene), 0)
+        setExistingPreplateneSchvaleneSum(fromCents(approvedCents))
+        setExistingLoadError(null)
+      })
+      .catch(error => {
+        if (cancelled || requestId !== existingLoadRequestIdRef.current) return
+        setExistingLoadError('Nepodarilo sa načítať zostávajúci ročný limit.')
+        toastService.add({
+          severity: 'error',
+          summary: 'Chyba',
+          detail: 'Chyba pri načítaní existujúcich dokladov: ' + error,
+          life: 4000
+        })
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [isValidZamId, zamId, form.rok])
+
+  const [employeeName] = useState(() => {
+    const emp = getUiState().currentEmployee
+    if (!emp || emp.ID !== zamId) return ''
+    return `${emp.Meno} ${emp.Priezvisko}`.trim()
+  })
+
+  const effectiveExistingSum = isRokValid && !existingLoadError ? existingPreplateneSchvaleneSum : 0
 
   const preplatene = useMemo(
     () => computePreplatene(form.suma, effectiveExistingSum, form.schvalene),
@@ -132,13 +237,42 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
   )
 
   const eligibilityWarnings = useMemo(() => getSportEligibilityWarnings(form), [form])
+  const showEligibilityBanner =
+    eligibilityWarnings.length > 0 && (eligibilityTouched || form.schvalene === 'Schválené')
 
-  const remainingLimitFormatted = useMemo(() => {
-    const remainingCents = Math.max(0, MAX_PREPLATENIE_CENTS - toCents(effectiveExistingSum))
-    return formatDecimal(fromCents(remainingCents))
-  }, [effectiveExistingSum])
+  const remainingCents = useMemo(
+    () => Math.max(0, MAX_PREPLATENIE_CENTS - toCents(effectiveExistingSum)),
+    [effectiveExistingSum]
+  )
 
+  const requestedCents = useMemo(() => {
+    const sumaCents = toCents(form.suma)
+    if (sumaCents <= 0) return 0
+    return Math.floor((sumaCents * PREPLATENIE_RATE_PERCENT + 50) / 100)
+  }, [form.suma])
+
+  const remainingLimitFormatted = useMemo(() => formatDecimal(fromCents(remainingCents)), [remainingCents])
   const maxPreplatenieFormatted = useMemo(() => formatDecimal(MAX_PREPLATENIE), [])
+
+  const capNotice = useMemo(() => {
+    if (!isRokValid || existingLoadError || form.schvalene === 'Zamietnuté') return null
+    if (remainingCents === 0) {
+      return `Ročný limit ${maxPreplatenieFormatted} € za rok ${form.rok} je už vyčerpaný – preplatenie bude 0,00 €.`
+    }
+    if (requestedCents > remainingCents) {
+      return `55 % zo sumy (${formatDecimal(fromCents(requestedCents))} €) presahuje zostávajúci ročný limit – preplatené je obmedzené na ${remainingLimitFormatted} €.`
+    }
+    return null
+  }, [
+    isRokValid,
+    existingLoadError,
+    form.schvalene,
+    form.rok,
+    remainingCents,
+    requestedCents,
+    maxPreplatenieFormatted,
+    remainingLimitFormatted
+  ])
 
   const datumYear = useMemo(() => {
     const parsed = parseDate(form.datum)
@@ -150,7 +284,19 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
     return Boolean(datumYear && Number.isInteger(rokNum) && rokNum >= 1900 && rokNum <= 2100 && datumYear !== rokNum)
   }, [datumYear, form.rok])
 
-  const isDirty = makeSnapshot(form) !== initialSnapshot
+  const applyChildProfile = (profile: SportChildProfile) => {
+    setForm(prev => ({
+      ...prev,
+      dietaMeno: profile.DietaMeno ?? '',
+      dietaPriezvisko: profile.DietaPriezvisko ?? '',
+      dietaDatumNarodenia: parseDate(profile.DietaDatumNarodenia),
+      organizaciaNazov: profile.OrganizaciaNazov ?? '',
+      clenstvo6m: Number(profile.Clenstvo6M) === 1,
+      trvalyPobytSR: Number(profile.TrvalyPobytSR) === 1
+    }))
+    setErrors(prev => ({ ...prev, dietaDatumNarodenia: '' }))
+    setEligibilityTouched(true)
+  }
 
   const back = (force = false) => {
     if (!force && isDirty) {
@@ -159,88 +305,26 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
         message: 'Máte neuložené zmeny. Naozaj chcete odísť?',
         acceptLabel: 'Odísť',
         rejectLabel: 'Zostať',
-        acceptClass: 'p-button-danger',
-        rejectClass: 'p-button-secondary',
+        severity: 'danger',
         accept: () => {
-          onSwitch('SportDoklady', compData)
+          onSwitch('SportDoklady', zamId)
         }
       })
       return
     }
-    onSwitch('SportDoklady', compData)
+    onSwitch('SportDoklady', zamId)
   }
 
-  const applyValidationError = (validationError: string) => {
-    const sumaNum = parseDecimal(form.suma)
-    if (!sumaNum || sumaNum <= 0) {
-      setErrors(prev => ({ ...prev, suma: validationError }))
-      document.getElementById('suma-input')?.focus()
-      return
-    }
-
-    const rokNum = Number(form.rok)
-    if (!Number.isInteger(rokNum) || rokNum < 1900 || rokNum > 2100) {
-      setErrors(prev => ({ ...prev, rok: validationError }))
-      document.getElementById('rok-input')?.focus()
-      return
-    }
-
-    const dateMap: Array<{
-      key: 'dietaDatumNarodenia' | 'obdobieOd' | 'obdobieDo' | 'datum'
-      inputId: string
-    }> = [
-      { key: 'dietaDatumNarodenia', inputId: 'dieta_datum-input' },
-      { key: 'obdobieOd', inputId: 'obdobie_od-input' },
-      { key: 'obdobieDo', inputId: 'obdobie_do-input' },
-      { key: 'datum', inputId: 'datum-input' }
-    ]
-
-    for (const item of dateMap) {
-      const val = form[item.key] as unknown
-      if (val !== null && val !== undefined && val !== '' && val !== '-' && !formatDate(form[item.key])) {
-        setErrors(prev => ({ ...prev, [item.key]: validationError }))
-        document.getElementById(item.inputId)?.focus()
-        return
-      }
-    }
-
-    if (validationError.includes('Obdobie')) {
-      setErrors(prev => ({ ...prev, obdobieOd: validationError, obdobieDo: validationError }))
-      document.getElementById('obdobie_do-input')?.focus()
-    }
-  }
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    if (submitting) return
-
-    setErrors({
-      dietaDatumNarodenia: '',
-      obdobieOd: '',
-      obdobieDo: '',
-      suma: '',
-      datum: '',
-      rok: ''
-    })
-
-    const validationError = validateSportStructure(form)
-    if (validationError) {
-      applyValidationError(validationError)
-      toastService.add({ severity: 'warn', summary: 'Upozornenie', detail: validationError, life: 3000 })
-      return
-    }
-
-    const hasEligibilityWarnings = form.schvalene === 'Schválené' && eligibilityWarnings.length > 0
-
+  const performSave = async (parsedSuma: number, rokNum: number, formattedDatum: string | null, hasWarnings: boolean) => {
     setSubmitting(true)
     try {
       await invoke('add_sport_doklad', {
-        suma: parseDecimal(form.suma),
-        datum: formatDate(form.datum) || '-',
+        suma: parsedSuma,
+        datum: formattedDatum || '-',
         schvalene: form.schvalene,
-        poznamka: form.poznamka,
-        rok: Number(form.rok),
-        zamId: compData,
+        poznamka: form.poznamka.trim(),
+        rok: rokNum,
+        zamId,
         dietaMeno: form.dietaMeno,
         dietaPriezvisko: form.dietaPriezvisko,
         dietaDatumNarodenia: formatDate(form.dietaDatumNarodenia) || '',
@@ -251,7 +335,8 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
         trvalyPobytSr: form.trvalyPobytSR ? 1 : 0
       })
 
-      if (hasEligibilityWarnings) {
+      setSelectedRok(scopeKey, rokNum)
+      if (hasWarnings) {
         toastService.add({
           severity: 'warn',
           summary: 'Upozornenie',
@@ -265,8 +350,98 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
     } catch (error) {
       toastService.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri pridávaní: ' + error, life: 4000 })
     } finally {
-      setSubmitting(false)
+      if (mountedRef.current) {
+        setSubmitting(false)
+      }
     }
+  }
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (submitting) return
+    if (!isValidZamId) {
+      toastService.add({ severity: 'error', summary: 'Chyba', detail: 'Neplatné ID zamestnanca', life: 4000 })
+      return
+    }
+
+    setEligibilityTouched(true)
+    setErrors({
+      dietaDatumNarodenia: '',
+      obdobieOd: '',
+      obdobieDo: '',
+      suma: '',
+      datum: '',
+      rok: ''
+    })
+
+    const structureError = validateSportStructureWithField(form)
+    if (structureError) {
+      const specificMessage =
+        structureError.message === 'Zadajte platný dátum' && fieldDateErrorLabel[structureError.field]
+          ? fieldDateErrorLabel[structureError.field]!
+          : structureError.message
+
+      if (structureError.field === 'obdobieDo' && structureError.message.includes('Obdobie')) {
+        setErrors(prev => ({ ...prev, obdobieOd: specificMessage, obdobieDo: specificMessage }))
+      } else {
+        setErrors(prev => ({ ...prev, [structureError.field]: specificMessage }))
+      }
+      document.getElementById(fieldInputIdMap[structureError.field])?.focus()
+      toastService.add({ severity: 'warn', summary: 'Upozornenie', detail: specificMessage, life: 3000 })
+      return
+    }
+
+    const parsedSuma = parseDecimal(form.suma)
+    if (toCents(parsedSuma) <= 0 || parsedSuma > 1_000_000_000) {
+      const msg = 'Zadajte platnú sumu väčšiu ako 0,00 €'
+      setErrors(prev => ({ ...prev, suma: msg }))
+      document.getElementById('suma-input')?.focus()
+      toastService.add({ severity: 'warn', summary: 'Upozornenie', detail: msg, life: 3000 })
+      return
+    }
+
+    const rokNum = Number(form.rok)
+    const formattedDatum = formatDate(form.datum)
+
+    if (form.schvalene === 'Schválené') {
+      if (!formattedDatum) {
+        const msg = 'Pri schválenom doklade je povinné vyplniť dátum.'
+        setErrors(prev => ({ ...prev, datum: msg }))
+        document.getElementById('datum-input')?.focus()
+        toastService.add({ severity: 'warn', summary: 'Upozornenie', detail: msg, life: 3500 })
+        return
+      }
+      const parsedDatum = parseDate(formattedDatum)
+      if (!parsedDatum || parsedDatum.getFullYear() !== rokNum) {
+        const msg = `Rok dátumu (${parsedDatum?.getFullYear() ?? '-'}) sa musí zhodovať s rokom dokladu (${rokNum}).`
+        setErrors(prev => ({ ...prev, datum: msg }))
+        document.getElementById('datum-input')?.focus()
+        toastService.add({
+          severity: 'warn',
+          summary: 'Upozornenie',
+          detail: 'Rok dátumu sa musí zhodovať s vybraným rokom dokladu.',
+          life: 3500
+        })
+        return
+      }
+    }
+
+    const hasEligibilityWarnings = form.schvalene === 'Schválené' && eligibilityWarnings.length > 0
+    if (hasEligibilityWarnings) {
+      confirmService.require({
+        header: 'Nesplnené zákonné podmienky (§ 152b)',
+        message: `Doklad nespĺňa niektoré zákonné podmienky: ${eligibilityWarnings.join(' ')} Naozaj ho chcete uložiť ako schválený?`,
+        acceptLabel: 'Napriek tomu uložiť',
+        rejectLabel: 'Zrušiť',
+        severity: 'warn',
+        accept: async () => {
+          await performSave(parsedSuma, rokNum, formattedDatum, true)
+        }
+      })
+      return
+    }
+
+    await performSave(parsedSuma, rokNum, formattedDatum, false)
   }
 
   return (
@@ -289,7 +464,61 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
             </p>
           )}
 
+          {childProfiles.length > 0 && (
+            <div
+              style={{
+                marginBottom: '18px',
+                padding: '10px 12px',
+                borderRadius: 'var(--app-radius)',
+                border: '1px solid var(--app-border-color)',
+                background: 'var(--ui-surface-muted)'
+              }}
+            >
+              <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--ui-text-muted)', marginBottom: '8px' }}>
+                Predvyplniť dieťa a organizáciu z predchádzajúcich dokladov:
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {childProfiles.map((profile, idx) => (
+                  <UiButton
+                    key={`${profile.DietaMeno ?? ''}-${profile.DietaPriezvisko ?? ''}-${profile.OrganizaciaNazov ?? ''}-${idx}`}
+                    type="button"
+                    size="small"
+                    severity="secondary"
+                    outlined
+                    onClick={() => applyChildProfile(profile)}
+                  >
+                    {formatProfileLabel(profile)}
+                  </UiButton>
+                ))}
+              </div>
+            </div>
+          )}
+
           <form onSubmit={e => void submit(e)} className="form" noValidate>
+            <div className="form-row">
+              <label className="form-label" htmlFor="rok-input">
+                Rok<span className="required-mark" aria-hidden="true">*</span>
+              </label>
+              <div className="field-group">
+                <UiNumberInput
+                  id="rok"
+                  inputId="rok-input"
+                  value={form.rok}
+                  minFractionDigits={0}
+                  maxFractionDigits={0}
+                  min={1900}
+                  max={2100}
+                  invalid={Boolean(errors.rok)}
+                  onValueChange={val => {
+                    setForm(prev => ({ ...prev, rok: val }))
+                    setExistingLoadError(null)
+                    setErrors(prev => ({ ...prev, rok: '' }))
+                  }}
+                />
+                {errors.rok && <small className="field-error">{errors.rok}</small>}
+              </div>
+            </div>
+
             <div className="form-row">
               <label className="form-label" htmlFor="dieta_meno">
                 Dieťa – meno
@@ -327,6 +556,7 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
                   onValueChange={val => {
                     setForm(prev => ({ ...prev, dietaDatumNarodenia: val }))
                     setErrors(prev => ({ ...prev, dietaDatumNarodenia: '' }))
+                    setEligibilityTouched(true)
                   }}
                 />
                 {errors.dietaDatumNarodenia && <small className="field-error">{errors.dietaDatumNarodenia}</small>}
@@ -391,7 +621,10 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
                 <UiCheckbox
                   id="clenstvo"
                   checked={form.clenstvo6m}
-                  onCheckedChange={checked => setForm(prev => ({ ...prev, clenstvo6m: checked }))}
+                  onCheckedChange={checked => {
+                    setForm(prev => ({ ...prev, clenstvo6m: checked }))
+                    setEligibilityTouched(true)
+                  }}
                 />
               </div>
             </div>
@@ -404,12 +637,15 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
                 <UiCheckbox
                   id="pobyt"
                   checked={form.trvalyPobytSR}
-                  onCheckedChange={checked => setForm(prev => ({ ...prev, trvalyPobytSR: checked }))}
+                  onCheckedChange={checked => {
+                    setForm(prev => ({ ...prev, trvalyPobytSR: checked }))
+                    setEligibilityTouched(true)
+                  }}
                 />
               </div>
             </div>
 
-            {eligibilityWarnings.length > 0 && (
+            {showEligibilityBanner && (
               <div className="eligibility-warning" role="alert">
                 <strong>Upozornenie k zákonným podmienkam:</strong>
                 <ul>
@@ -422,7 +658,7 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
 
             <div className="form-row">
               <label className="form-label" htmlFor="suma-input">
-                Suma<span className="required-mark" aria-hidden="true">*</span>
+                Suma dokladu<span className="required-mark" aria-hidden="true">*</span>
               </label>
               <div className="field-group">
                 <UiNumberInput
@@ -458,15 +694,21 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
                   suffix="€"
                   readOnly
                 />
-                <small className="field-hint">
-                  Zostávajúci ročný limit za rok {form.rok || '-'}: {remainingLimitFormatted} € z {maxPreplatenieFormatted} €
-                </small>
+                {existingLoadError ? (
+                  <small className="field-error">{existingLoadError}</small>
+                ) : isRokValid ? (
+                  <small className="field-hint">
+                    Zostávajúci ročný limit za rok {form.rok}: {remainingLimitFormatted} € z {maxPreplatenieFormatted} € (spoločný pre všetky deti zamestnanca).
+                  </small>
+                ) : null}
+                {capNotice && <small className="field-hint field-hint--warn">{capNotice}</small>}
               </div>
             </div>
 
             <div className="form-row">
               <label className="form-label" htmlFor="datum-input">
                 Dátum
+                {form.schvalene === 'Schválené' && <span className="required-mark" aria-hidden="true">*</span>}
               </label>
               <div className="field-group">
                 <UiDatePicker
@@ -481,10 +723,24 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
                 />
                 {errors.datum ? (
                   <small className="field-error">{errors.datum}</small>
-                ) : dateYearMismatch ? (
-                  <small className="field-hint field-hint--warn">
-                    Rok v dátume ({datumYear}) sa líši od vybraného roka dokladu ({form.rok}).
-                  </small>
+                ) : dateYearMismatch && datumYear ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <small className="field-hint field-hint--warn">
+                      Rok v dátume ({datumYear}) sa líši od vybraného roka dokladu ({form.rok}).
+                    </small>
+                    <UiButton
+                      type="button"
+                      size="small"
+                      severity="secondary"
+                      outlined
+                      onClick={() => {
+                        setForm(prev => ({ ...prev, rok: datumYear }))
+                        setErrors(prev => ({ ...prev, rok: '', datum: '' }))
+                      }}
+                    >
+                      {`Nastaviť rok na ${datumYear}`}
+                    </UiButton>
+                  </div>
                 ) : null}
               </div>
             </div>
@@ -497,7 +753,14 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
                 id="schvalene"
                 value={form.schvalene}
                 options={schvaleneOptions}
-                onValueChange={val => setForm(prev => ({ ...prev, schvalene: val as ApprovalStatus }))}
+                onValueChange={val => {
+                  const nextStatus = val as ApprovalStatus
+                  setForm(prev => ({ ...prev, schvalene: nextStatus }))
+                  setErrors(prev => ({ ...prev, datum: '' }))
+                  if (nextStatus === 'Schválené') {
+                    setEligibilityTouched(true)
+                  }
+                }}
               />
             </div>
 
@@ -513,29 +776,6 @@ export function SportDokladyAdd({ compData, onSwitch }: SportDokladyAddProps) {
                 autoResize
                 onValueChange={val => setForm(prev => ({ ...prev, poznamka: val }))}
               />
-            </div>
-
-            <div className="form-row">
-              <label className="form-label" htmlFor="rok-input">
-                Rok<span className="required-mark" aria-hidden="true">*</span>
-              </label>
-              <div className="field-group">
-                <UiNumberInput
-                  id="rok"
-                  inputId="rok-input"
-                  value={form.rok}
-                  minFractionDigits={0}
-                  maxFractionDigits={0}
-                  min={1900}
-                  max={2100}
-                  invalid={Boolean(errors.rok)}
-                  onValueChange={val => {
-                    setForm(prev => ({ ...prev, rok: val }))
-                    setErrors(prev => ({ ...prev, rok: '' }))
-                  }}
-                />
-                {errors.rok && <small className="field-error">{errors.rok}</small>}
-              </div>
             </div>
 
             <div className="form-actions">

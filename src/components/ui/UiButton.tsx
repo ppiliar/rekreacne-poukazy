@@ -28,7 +28,9 @@ export function UiButton({
   className = '',
   ...rest
 }: UiButtonProps) {
-  const hasLabel = Boolean(children) || Boolean(label)
+  const hasChildren =
+    children !== undefined && children !== null && children !== false && children !== ''
+  const hasLabel = hasChildren || Boolean(label)
   const classes = [
     'ui-btn',
     `ui-btn--${severity}`,
@@ -52,7 +54,7 @@ export function UiButton({
       {...rest}
     >
       {loading ? <span className="ui-btn-spinner" aria-hidden="true" /> : icon}
-      {hasLabel && <span className="ui-btn-label">{children ?? label}</span>}
+      {hasLabel && <span className="ui-btn-label">{hasChildren ? children : label}</span>}
     </button>
   )
 }

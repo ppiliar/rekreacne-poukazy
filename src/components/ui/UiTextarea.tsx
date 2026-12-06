@@ -34,27 +34,48 @@ export function UiTextarea({
   )
 
   const resize = useCallback(() => {
-    if (!autoResize || !innerRef.current) return
-    innerRef.current.style.height = 'auto'
-    innerRef.current.style.height = `${innerRef.current.scrollHeight}px`
+    const el = innerRef.current
+    if (!autoResize || !el) return
+    el.style.height = 'auto'
+    const computed = typeof window !== 'undefined' ? window.getComputedStyle(el) : null
+    const borderTop = computed ? Number.parseFloat(computed.borderTopWidth) || 0 : 0
+    const borderBottom = computed ? Number.parseFloat(computed.borderBottomWidth) || 0 : 0
+    el.style.height = `${el.scrollHeight + borderTop + borderBottom}px`
   }, [autoResize])
 
   useEffect(() => {
     resize()
   }, [value, resize])
 
-  const classes = ['ui-input ui-textarea', invalid ? 'ui-input--invalid' : '', className].filter(Boolean).join(' ')
+  useEffect(() => {
+    const el = innerRef.current
+    if (!autoResize || !el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      resize()
+    })
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+    }
+  }, [autoResize, resize])
+
+  const classes = [
+    'ui-input ui-textarea',
+    autoResize ? 'ui-textarea--auto' : '',
+    invalid ? 'ui-input--invalid' : '',
+    className
+  ]
+    .filter(Boolean)
+    .join(' ')
 
   return (
     <textarea
       ref={assignRef}
       value={value ?? ''}
       rows={rows}
+      aria-invalid={invalid || undefined}
       className={classes}
-      onChange={e => {
-        onValueChange?.(e.target.value)
-        resize()
-      }}
+      onChange={e => onValueChange?.(e.target.value)}
       {...rest}
     />
   )

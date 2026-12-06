@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Tooltip } from 'radix-ui'
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke } from '@tauri-apps/api/core'
 import { AppProvider } from '../src/context/AppContext'
 import { SportDokladyEdit } from '../src/components/SportDokladyEdit'
+import { confirmService, resetConfirm } from '../src/utils/confirm'
 import { resetToasts, toastService } from '../src/utils/toast'
 import type { DokladEditPayload, ViewName } from '../src/types/models'
 
@@ -38,6 +39,7 @@ describe('SportDokladyEdit', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetToasts()
+    resetConfirm()
   })
 
   test('loads sport doklad and computes preplatene excluding current doc from used sum', async () => {
@@ -63,6 +65,7 @@ describe('SportDokladyEdit', () => {
           Preplatene: 0
         }
       }
+      if (cmd === 'get_zamestnanec') return { ID: 10, Meno: 'A', Priezvisko: 'B', Archivovany: 0, DokladyCount: 2 }
       if (cmd === 'get_sport_doklady') {
         return [
           { ID: 7, Preplatene: 100, Schvalene: 'Schválené' },
@@ -100,6 +103,7 @@ describe('SportDokladyEdit', () => {
           Preplatene: 0
         }
       }
+      if (cmd === 'get_zamestnanec') return { ID: 11, Meno: 'A', Priezvisko: 'B', Archivovany: 0, DokladyCount: 1 }
       if (cmd === 'get_sport_doklady') return []
       throw new Error(`unexpected invoke ${cmd}`)
     })
@@ -114,7 +118,7 @@ describe('SportDokladyEdit', () => {
     expect((document.getElementById('datum-input') as HTMLInputElement).value).toBe('25.02.2025')
   })
 
-  test('submit calls update_sport_doklad and navigates back', async () => {
+  test('submit calls update_sport_doklad WITHOUT zamId and navigates back', async () => {
     const toastSpy = vi.spyOn(toastService, 'add')
     const onSwitch = vi.fn<(view: ViewName, data?: unknown) => void>()
 
@@ -139,8 +143,10 @@ describe('SportDokladyEdit', () => {
           Preplatene: 0
         }
       }
+      if (cmd === 'get_zamestnanec') return { ID: 10, Meno: 'A', Priezvisko: 'B', Archivovany: 0, DokladyCount: 1 }
       if (cmd === 'get_sport_doklady') return []
       if (cmd === 'update_sport_doklad') return null
+      if (cmd === 'preview_recalculate_year') return { affectedCount: 0, currentTotal: 55, recalculatedTotal: 55 }
       throw new Error(`unexpected invoke ${cmd}`)
     })
 
@@ -163,19 +169,18 @@ describe('SportDokladyEdit', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Uložiť' }))
 
-    await waitFor(() =>
-      expect(mockedInvoke).toHaveBeenCalledWith(
-        'update_sport_doklad',
-        expect.objectContaining({
-          id: 7,
-          zamId: 10,
-          suma: 100,
-          rok: 2025,
-          datum: '2025-02-03'
-        })
-      )
+    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith('update_sport_doklad', expect.any(Object)))
+    const updateCall = mockedInvoke.mock.calls.find(c => c[0] === 'update_sport_doklad')
+    expect(updateCall?.[1]).toEqual(
+      expect.objectContaining({
+        id: 7,
+        suma: 100,
+        rok: 2025,
+        datum: '2025-02-03'
+      })
     )
-    expect(onSwitch).toHaveBeenCalledWith('SportDoklady', 10)
+    expect(updateCall?.[1]).not.toHaveProperty('zamId')
+    await waitFor(() => expect(onSwitch).toHaveBeenCalledWith('SportDoklady', 10))
   })
 
   test('submit formats multiple entered dates to ISO strings', async () => {
@@ -200,8 +205,10 @@ describe('SportDokladyEdit', () => {
           Preplatene: 0
         }
       }
+      if (cmd === 'get_zamestnanec') return { ID: 12, Meno: 'A', Priezvisko: 'B', Archivovany: 0, DokladyCount: 1 }
       if (cmd === 'get_sport_doklady') return []
       if (cmd === 'update_sport_doklad') return null
+      if (cmd === 'preview_recalculate_year') return { affectedCount: 0, currentTotal: 0, recalculatedTotal: 0 }
       throw new Error(`unexpected invoke ${cmd}`)
     })
 
@@ -228,7 +235,8 @@ describe('SportDokladyEdit', () => {
     )
   })
 
-  test('does not emit saved eligibility warning toast when update_sport_doklad fails', async () => {
+  test('confirms eligibility warnings before saving and does not emit saved warning toast on error', async () => {
+    const confirmSpy = vi.spyOn(confirmService, 'require')
     const toastSpy = vi.spyOn(toastService, 'add')
     const onSwitch = vi.fn<(view: ViewName, data?: unknown) => void>()
 
@@ -246,13 +254,14 @@ describe('SportDokladyEdit', () => {
           Clenstvo6M: 0,
           TrvalyPobytSR: 0,
           Suma: 200,
-          Datum: '-',
+          Datum: '2025-03-01',
           Schvalene: 'Čakajúce',
           Poznamka: '',
           Rok: 2025,
           Preplatene: 0
         }
       }
+      if (cmd === 'get_zamestnanec') return { ID: 12, Meno: 'A', Priezvisko: 'B', Archivovany: 0, DokladyCount: 1 }
       if (cmd === 'get_sport_doklady') return []
       if (cmd === 'update_sport_doklad') throw new Error('db error')
       throw new Error(`unexpected invoke ${cmd}`)
@@ -265,8 +274,57 @@ describe('SportDokladyEdit', () => {
     await selectOption('schvalene', 'Schválené')
     fireEvent.click(screen.getByRole('button', { name: 'Uložiť' }))
 
+    expect(confirmSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        header: 'Nesplnené zákonné podmienky (§ 152b)',
+        severity: 'warn'
+      })
+    )
+
+    await act(async () => {
+      await confirmSpy.mock.calls[0][0].accept?.()
+    })
+
     await waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(1))
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }))
     expect(onSwitch).not.toHaveBeenCalled()
+  })
+
+  test('locks form on load failure and locks form for archived employee', async () => {
+    mockedInvoke.mockRejectedValueOnce('Záznam nebol nájdený.')
+
+    renderSportEdit({ zamId: 10, dokladId: 7 })
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Uložiť' })).toBeNull()
+
+    mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_sport_doklad') {
+        return {
+          ID: 7,
+          ZAM_ID: 10,
+          DietaMeno: '',
+          DietaPriezvisko: '',
+          DietaDatumNarodenia: '',
+          OrganizaciaNazov: '',
+          ObdobieOd: '',
+          ObdobieDo: '',
+          Clenstvo6M: 1,
+          TrvalyPobytSR: 1,
+          Suma: 100,
+          Datum: '2025-02-03',
+          Schvalene: 'Čakajúce',
+          Poznamka: '',
+          Rok: 2025,
+          Preplatene: 55
+        }
+      }
+      if (cmd === 'get_zamestnanec') return { ID: 10, Meno: 'A', Priezvisko: 'B', Archivovany: 1, DokladyCount: 1 }
+      if (cmd === 'get_sport_doklady') return []
+      throw new Error(`unexpected invoke ${cmd}`)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Skúsiť znova' }))
+    expect(await screen.findByRole('status')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Uložiť' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })

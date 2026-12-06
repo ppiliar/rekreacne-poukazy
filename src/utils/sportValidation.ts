@@ -13,41 +13,65 @@ export interface SportValidationForm {
   trvalyPobytSR?: boolean
 }
 
-function hasProvidedValue(value: unknown): boolean {
-  return value !== null && value !== undefined && value !== '' && value !== '-'
+export type SportValidationField =
+  | 'suma'
+  | 'rok'
+  | 'dietaDatumNarodenia'
+  | 'obdobieOd'
+  | 'obdobieDo'
+  | 'datum'
+
+export interface SportValidationError {
+  field: SportValidationField
+  message: string
 }
 
-export function validateSportStructure(form: SportValidationForm | null | undefined): string | null {
+function hasProvidedValue(value: unknown): boolean {
+  if (value === null || value === undefined) return false
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    return trimmed !== '' && trimmed !== '-'
+  }
+  return true
+}
+
+export function validateSportStructureWithField(
+  form: SportValidationForm | null | undefined
+): SportValidationError | null {
   const suma = parseDecimal(form?.suma)
   if (!suma || suma <= 0) {
-    return 'Zadajte platnú sumu'
+    return { field: 'suma', message: 'Zadajte platnú sumu' }
   }
 
   const rok = Number(form?.rok)
   if (!Number.isInteger(rok) || rok < 1900 || rok > 2100) {
-    return 'Zadajte platný rok (1900 – 2100)'
+    return { field: 'rok', message: 'Zadajte platný rok (1900 – 2100)' }
   }
 
-  const dateFields: Array<keyof Pick<SportValidationForm, 'datum' | 'dietaDatumNarodenia' | 'obdobieOd' | 'obdobieDo'>> = [
-    'datum',
+  const dateFields: Array<keyof Pick<SportValidationForm, 'dietaDatumNarodenia' | 'obdobieOd' | 'obdobieDo' | 'datum'>> = [
     'dietaDatumNarodenia',
     'obdobieOd',
-    'obdobieDo'
+    'obdobieDo',
+    'datum'
   ]
   for (const field of dateFields) {
     const val = form?.[field]
     if (hasProvidedValue(val) && !formatDate(val)) {
-      return 'Zadajte platný dátum'
+      return { field, message: 'Zadajte platný dátum' }
     }
   }
 
   const od = formatDate(form?.obdobieOd)
   const doDate = formatDate(form?.obdobieDo)
   if (od && doDate && od > doDate) {
-    return 'Obdobie od nesmie byť neskôr ako obdobie do'
+    return { field: 'obdobieDo', message: 'Obdobie od nesmie byť neskôr ako obdobie do' }
   }
 
   return null
+}
+
+export function validateSportStructure(form: SportValidationForm | null | undefined): string | null {
+  return validateSportStructureWithField(form)?.message ?? null
 }
 
 export function getSportEligibilityWarnings(form: SportValidationForm | null | undefined): string[] {
@@ -61,8 +85,11 @@ export function getSportEligibilityWarnings(form: SportValidationForm | null | u
         ? parsedRok
         : new Date().getFullYear()
 
-    if (targetYear - dob.getFullYear() > 18) {
-      warnings.push('Vek dieťaťa presahuje 18 rokov v danom kalendárnom roku.')
+    const age = targetYear - dob.getFullYear()
+    if (age < 0) {
+      warnings.push('Dátum narodenia dieťaťa je v budúcnosti vzhľadom na zvolený rok dokladu.')
+    } else if (age > 18) {
+      warnings.push(`Vek dieťaťa (${age} rokov) presahuje 18 rokov v danom kalendárnom roku.`)
     }
   }
 

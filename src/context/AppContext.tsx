@@ -1,15 +1,37 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { ThemeState, UiState, Zamestnanec } from '../types/models'
-import { applyTheme, getInitialTheme } from '../utils/theme'
+import type { ReportsFilterState, ThemeMode, ThemeState, UiState, Zamestnanec } from '../types/models'
+import {
+  applyThemeDom,
+  getInitialTheme,
+  getStoredTheme,
+  persistTheme,
+  subscribeSystemTheme
+} from '../utils/theme'
+
+export type BeforeNavigateGuard = () => boolean | Promise<boolean>
 
 export interface AppContextValue {
   theme: ThemeState
-  setTheme: (mode: string) => void
+  setTheme: (mode: ThemeMode) => void
   toggleTheme: () => void
   getUiState: () => UiState
   updateUiState: (patch: Partial<UiState>) => void
   setSelectedRok: (scope: string, rok: number) => void
   setCurrentEmployee: (emp: Zamestnanec | null) => void
+  reportsFilter: ReportsFilterState
+  setReportsFilter: (patch: Partial<ReportsFilterState>) => void
+  resetSessionState: () => void
+  setBeforeNavigate: (guard: BeforeNavigateGuard | null) => void
+  getBeforeNavigate: () => BeforeNavigateGuard | null
+}
+
+function createDefaultReportsFilter(): ReportsFilterState {
+  return {
+    docType: 'doklady',
+    periodType: 'year',
+    rok: null,
+    mesiac: new Date().getMonth() + 1
+  }
 }
 
 function createDefaultUiState(): UiState {
@@ -19,44 +41,59 @@ function createDefaultUiState(): UiState {
     zamestnanciSortField: 'Priezvisko',
     zamestnanciSortOrder: 1,
     selectedRokByScope: {},
-    currentEmployee: null
+    currentEmployee: null,
+    reportsFilter: createDefaultReportsFilter()
   }
 }
 
-const fallbackUiState = createDefaultUiState()
-
-const defaultContextValue: AppContextValue = {
-  theme: { mode: 'light' },
-  setTheme: () => {},
-  toggleTheme: () => {},
-  getUiState: () => fallbackUiState,
-  updateUiState: () => {},
-  setSelectedRok: () => {},
-  setCurrentEmployee: () => {}
-}
-
-const AppContext = createContext<AppContextValue>(defaultContextValue)
+const AppContext = createContext<AppContextValue | undefined>(undefined)
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [mode, setMode] = useState<'light' | 'dark'>(() => applyTheme(getInitialTheme()))
+  const [mode, setMode] = useState<ThemeMode>(() => getInitialTheme())
+  const [reportsFilter, setReportsFilterState] = useState<ReportsFilterState>(() => createDefaultReportsFilter())
+
+  const modeRef = useRef<ThemeMode>(mode)
+  const hasExplicitThemeRef = useRef<boolean>(getStoredTheme() !== null)
   const uiStateRef = useRef<UiState>(createDefaultUiState())
+  const beforeNavigateRef = useRef<BeforeNavigateGuard | null>(null)
 
   useEffect(() => {
-    applyTheme(mode)
+    modeRef.current = mode
+    applyThemeDom(mode)
   }, [mode])
 
-  const setTheme = useCallback((nextMode: string) => {
-    setMode(applyTheme(nextMode))
+  useEffect(() => {
+    return subscribeSystemTheme(systemMode => {
+      if (!hasExplicitThemeRef.current) {
+        modeRef.current = systemMode
+        applyThemeDom(systemMode)
+        setMode(systemMode)
+      }
+    })
+  }, [])
+
+  const setTheme = useCallback((nextMode: ThemeMode) => {
+    hasExplicitThemeRef.current = true
+    const normalized = persistTheme(nextMode)
+    modeRef.current = normalized
+    setMode(normalized)
   }, [])
 
   const toggleTheme = useCallback(() => {
-    setMode(prev => applyTheme(prev === 'dark' ? 'light' : 'dark'))
+    hasExplicitThemeRef.current = true
+    const next: ThemeMode = modeRef.current === 'dark' ? 'light' : 'dark'
+    const normalized = persistTheme(next)
+    modeRef.current = normalized
+    setMode(normalized)
   }, [])
 
   const getUiState = useCallback(() => uiStateRef.current, [])
 
   const updateUiState = useCallback((patch: Partial<UiState>) => {
     Object.assign(uiStateRef.current, patch)
+    if (patch.reportsFilter) {
+      setReportsFilterState(patch.reportsFilter)
+    }
   }, [])
 
   const setSelectedRok = useCallback((scope: string, rok: number) => {
@@ -67,6 +104,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
     uiStateRef.current.currentEmployee = emp ? { ...emp } : null
   }, [])
 
+  const setReportsFilter = useCallback((patch: Partial<ReportsFilterState>) => {
+    setReportsFilterState(prev => {
+      const next = { ...prev, ...patch }
+      uiStateRef.current.reportsFilter = next
+      return next
+    })
+  }, [])
+
+  const resetSessionState = useCallback(() => {
+    const nextReportsFilter = createDefaultReportsFilter()
+    uiStateRef.current.currentEmployee = null
+    uiStateRef.current.selectedRokByScope = {}
+    uiStateRef.current.reportsFilter = nextReportsFilter
+    setReportsFilterState(nextReportsFilter)
+  }, [])
+
+  const setBeforeNavigate = useCallback((guard: BeforeNavigateGuard | null) => {
+    beforeNavigateRef.current = guard
+  }, [])
+
+  const getBeforeNavigate = useCallback(() => beforeNavigateRef.current, [])
+
   const value = useMemo<AppContextValue>(
     () => ({
       theme: { mode },
@@ -75,14 +134,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
       getUiState,
       updateUiState,
       setSelectedRok,
-      setCurrentEmployee
+      setCurrentEmployee,
+      reportsFilter,
+      setReportsFilter,
+      resetSessionState,
+      setBeforeNavigate,
+      getBeforeNavigate
     }),
-    [mode, setTheme, toggleTheme, getUiState, updateUiState, setSelectedRok, setCurrentEmployee]
+    [
+      mode,
+      setTheme,
+      toggleTheme,
+      getUiState,
+      updateUiState,
+      setSelectedRok,
+      setCurrentEmployee,
+      reportsFilter,
+      setReportsFilter,
+      resetSessionState,
+      setBeforeNavigate,
+      getBeforeNavigate
+    ]
   )
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }
 
 export function useAppContext(): AppContextValue {
-  return useContext(AppContext)
+  const ctx = useContext(AppContext)
+  if (!ctx) {
+    throw new Error('useAppContext must be used within AppProvider')
+  }
+  return ctx
 }

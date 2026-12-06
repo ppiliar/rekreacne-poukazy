@@ -91,11 +91,11 @@ jobs:
             throw "Version mismatch: tag=$tag, package.json=$pkg, tauri.conf.json=$conf, Cargo.toml=$cargo"
           }
 
-      - name: Setup Rust stable toolchain
+      - name: Setup Rust toolchain
         shell: pwsh
+        working-directory: src-tauri
         run: |
-          rustup toolchain install stable --component clippy
-          rustup default stable
+          rustup show active-toolchain
           rustc --version
           cargo --version
 
@@ -134,9 +134,13 @@ jobs:
       - name: Build frontend
         run: bun run build
 
-      - name: Run Rust unit tests
+      - name: Run Rust unit tests (default)
         working-directory: src-tauri
         run: cargo test --locked
+
+      - name: Run Rust unit tests (portable)
+        working-directory: src-tauri
+        run: cargo test --locked --features portable
 
       - name: Run Rust clippy (default)
         working-directory: src-tauri
@@ -147,10 +151,16 @@ jobs:
         run: cargo clippy --locked --features portable --all-targets -- -D warnings
 
       - name: Build Windows NSIS installer
-        run: npx tauri build --bundles nsis
+        shell: pwsh
+        run: |
+          '{"build":{"beforeBuildCommand":""}}' | Set-Content -Path .tauri-ci-override.json -Encoding utf8
+          bun x tauri build --bundles nsis --config .tauri-ci-override.json
 
       - name: Build Windows portable executable
-        run: npx tauri build --features portable --no-bundle
+        shell: pwsh
+        run: |
+          bun x tauri build --features portable --no-bundle --config .tauri-ci-override.json
+          Remove-Item -Path .tauri-ci-override.json -Force -ErrorAction SilentlyContinue
 
       - name: Stage release artifacts & generate SHA-256 checksums
         shell: pwsh

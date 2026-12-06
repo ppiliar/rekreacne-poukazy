@@ -1,5 +1,5 @@
-import { useCallback, useState, type ChangeEvent } from 'react'
-import { formatDecimal, parseDecimal } from '../../utils/numberFormat'
+import { useCallback, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import { formatDecimal, tryParseDecimal } from '../../utils/numberFormat'
 
 export interface UiNumberInputProps {
   value?: number | null
@@ -17,6 +17,8 @@ export interface UiNumberInputProps {
   suffix?: string
 }
 
+const INTERMEDIATE_NUMBER_RE = /^[+-]?[.,]?$/
+
 export function UiNumberInput({
   value = null,
   onValueChange,
@@ -32,19 +34,24 @@ export function UiNumberInput({
   invalid = false,
   suffix
 }: UiNumberInputProps) {
+  const safeMaxFractionDigits = Math.max(minFractionDigits, maxFractionDigits)
+
   const formatValue = useCallback(
     (val: number | null | undefined): string => {
       if (val === null || val === undefined || !Number.isFinite(val)) return ''
-      if (minFractionDigits > 0) {
-        return formatDecimal(val, minFractionDigits)
-      }
-      return String(val)
+      return formatDecimal(val, minFractionDigits, safeMaxFractionDigits)
     },
-    [minFractionDigits]
+    [minFractionDigits, safeMaxFractionDigits]
   )
 
   const [isFocused, setIsFocused] = useState(false)
   const [draftText, setDraftText] = useState('')
+  const [hasInvalidDraft, setHasInvalidDraft] = useState(false)
+
+  const roundToPrecision = (val: number): number => {
+    const factor = 10 ** maxFractionDigits
+    return Math.round(val * factor) / factor
+  }
 
   const clamp = (val: number): number => {
     let next = val
@@ -54,49 +61,93 @@ export function UiNumberInput({
   }
 
   const onFocus = () => {
+    if (readOnly) return
     setDraftText(formatValue(value))
+    setHasInvalidDraft(false)
     setIsFocused(true)
   }
 
   const onChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (readOnly) return
     const raw = e.target.value
+    setIsFocused(true)
     setDraftText(raw)
 
     const trimmed = raw.trim()
     if (!trimmed) {
+      setHasInvalidDraft(false)
       onValueChange?.(null)
       return
     }
 
-    const parsed = parseDecimal(trimmed)
-    if (/^[+-]?[\d\s\u00A0]*([.,]\d*)?$/.test(trimmed) && Number.isFinite(parsed)) {
-      const factor = 10 ** maxFractionDigits
-      const rounded = Math.round(parsed * factor) / factor
-      onValueChange?.(rounded)
+    if (INTERMEDIATE_NUMBER_RE.test(trimmed)) {
+      setHasInvalidDraft(false)
+      return
+    }
+
+    const parsed = tryParseDecimal(trimmed)
+    if (parsed !== null) {
+      setHasInvalidDraft(false)
+      onValueChange?.(roundToPrecision(parsed))
+    } else {
+      setHasInvalidDraft(true)
     }
   }
 
   const onBlur = () => {
+    if (readOnly) return
     const trimmed = draftText.trim()
     setIsFocused(false)
+    setHasInvalidDraft(false)
+
     if (!trimmed) {
       setDraftText('')
       onValueChange?.(null)
       return
     }
 
-    const parsed = parseDecimal(trimmed)
-    const factor = 10 ** maxFractionDigits
-    const finalVal = clamp(Math.round(parsed * factor) / factor)
+    const parsed = tryParseDecimal(trimmed)
+    if (parsed === null) {
+      // Revert invalid text to the last valid formatted value instead of silently corrupting to 0/min
+      setDraftText(formatValue(value))
+      return
+    }
+
+    const finalVal = clamp(roundToPrecision(parsed))
     setDraftText(formatValue(finalVal))
     onValueChange?.(finalVal)
   }
 
-  const displayedValue = isFocused ? draftText : formatValue(value)
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (readOnly || e.key !== 'Enter') return
+    if (!isFocused) return
+
+    const trimmed = draftText.trim()
+    if (!trimmed) {
+      setHasInvalidDraft(false)
+      onValueChange?.(null)
+      return
+    }
+
+    const parsed = tryParseDecimal(trimmed)
+    if (parsed === null) {
+      e.preventDefault()
+      setHasInvalidDraft(true)
+      return
+    }
+
+    const finalVal = clamp(roundToPrecision(parsed))
+    setDraftText(formatValue(finalVal))
+    setHasInvalidDraft(false)
+    onValueChange?.(finalVal)
+  }
+
+  const displayedValue = isFocused && !readOnly ? draftText : formatValue(value)
+  const isInvalid = invalid || hasInvalidDraft
 
   const inputClasses = [
     'ui-input',
-    invalid ? 'ui-input--invalid' : '',
+    isInvalid ? 'ui-input--invalid' : '',
     readOnly ? 'ui-input--readonly' : '',
     !suffix ? 'ui-number-input--solo' : ''
   ]
@@ -108,15 +159,17 @@ export function UiNumberInput({
       <input
         id={inputId}
         type="text"
-        inputMode="decimal"
+        inputMode={maxFractionDigits === 0 ? 'numeric' : 'decimal'}
         value={displayedValue}
         placeholder={placeholder}
         readOnly={readOnly}
         disabled={disabled}
+        aria-invalid={isInvalid || undefined}
         className={inputClasses}
         onFocus={onFocus}
         onChange={onChange}
         onBlur={onBlur}
+        onKeyDown={onKeyDown}
       />
       {suffix && <span className="ui-addon">{suffix}</span>}
     </div>

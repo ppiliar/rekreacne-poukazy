@@ -7,7 +7,9 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 
 import { invoke } from '@tauri-apps/api/core'
+import { AppProvider } from '../src/context/AppContext'
 import { ZamestnanciAdd } from '../src/components/ZamestnanciAdd'
+import { confirmService, resetConfirm } from '../src/utils/confirm'
 import { resetToasts, toastService } from '../src/utils/toast'
 import type { ViewName } from '../src/types/models'
 
@@ -15,9 +17,11 @@ const mockedInvoke = vi.mocked(invoke)
 
 function renderAdd(onSwitch = vi.fn<(view: ViewName, data?: unknown) => void>()) {
   return render(
-    <Tooltip.Provider>
-      <ZamestnanciAdd onSwitch={onSwitch} />
-    </Tooltip.Provider>
+    <AppProvider>
+      <Tooltip.Provider>
+        <ZamestnanciAdd onSwitch={onSwitch} />
+      </Tooltip.Provider>
+    </AppProvider>
   )
 }
 
@@ -25,6 +29,7 @@ describe('ZamestnanciAdd', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetToasts()
+    resetConfirm()
   })
 
   test('validates required fields', () => {
@@ -52,9 +57,9 @@ describe('ZamestnanciAdd', () => {
     expect(onSwitch).toHaveBeenCalledWith('Zamestnanci')
   })
 
-  test('maps duplicate error from Rust backend to user-friendly toast', async () => {
+  test('maps Slovak duplicate error from Rust backend to user-friendly toast', async () => {
     const toastSpy = vi.spyOn(toastService, 'add')
-    mockedInvoke.mockRejectedValueOnce('Employee already exists')
+    mockedInvoke.mockRejectedValueOnce('Zamestnanec s týmto menom a priezviskom už existuje.')
 
     renderAdd()
 
@@ -74,7 +79,7 @@ describe('ZamestnanciAdd', () => {
 
   test('maps archived duplicate error to archive restore hint', async () => {
     const toastSpy = vi.spyOn(toastService, 'add')
-    mockedInvoke.mockRejectedValueOnce('Employee already exists in archive')
+    mockedInvoke.mockRejectedValueOnce('Zamestnanec s týmto menom a priezviskom už existuje v archíve.')
 
     renderAdd()
 
@@ -90,5 +95,22 @@ describe('ZamestnanciAdd', () => {
         })
       )
     )
+  })
+
+  test('prompts unsaved-changes confirmation when navigating back with dirty form', () => {
+    const confirmSpy = vi.spyOn(confirmService, 'require')
+    const onSwitch = vi.fn<(view: ViewName, data?: unknown) => void>()
+
+    renderAdd(onSwitch)
+    fireEvent.change(screen.getByLabelText(/Meno/), { target: { value: 'Ján' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Späť' }))
+
+    expect(confirmSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        header: 'Neuložené zmeny',
+        severity: 'danger'
+      })
+    )
+    expect(onSwitch).not.toHaveBeenCalled()
   })
 })

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowLeft as ArrowLeftIcon, Printer as PrinterIcon } from 'lucide-react'
+import { ArrowLeft as ArrowLeftIcon, FileSpreadsheet as FileSpreadsheetIcon, Printer as PrinterIcon } from 'lucide-react'
+import { useAppContext } from '../context/AppContext'
 import { ThemeToggle } from './ThemeToggle'
 import { UiButton } from './ui/UiButton'
 import { UiDataTable, type TableColumn } from './ui/UiDataTable'
@@ -9,14 +10,14 @@ import { fromCents, toCents } from '../utils/money'
 import { formatDecimal } from '../utils/numberFormat'
 import { pluralizeSk } from '../utils/text'
 import { toastService } from '../utils/toast'
-import type { ReportRow, Rok, ViewName } from '../types/models'
+import type { ReportRow, ReportsFilterState, Rok, ViewName } from '../types/models'
 
 export interface ReportsProps {
   onSwitch: (componentName: ViewName, data?: unknown) => void
 }
 
-type ReportDocType = 'doklady' | 'sport'
-type ReportPeriodType = 'yearly' | 'monthly'
+type ReportDocType = ReportsFilterState['docType']
+type ReportPeriodType = ReportsFilterState['periodType']
 
 const docTypeOptions: Array<{ label: string; value: ReportDocType }> = [
   { label: 'Rekreačné doklady', value: 'doklady' },
@@ -24,8 +25,8 @@ const docTypeOptions: Array<{ label: string; value: ReportDocType }> = [
 ]
 
 const periodTypeOptions: Array<{ label: string; value: ReportPeriodType }> = [
-  { label: 'Ročný', value: 'yearly' },
-  { label: 'Mesačný', value: 'monthly' }
+  { label: 'Ročný', value: 'year' },
+  { label: 'Mesačný', value: 'month' }
 ]
 
 const mesiace: Array<{ label: string; value: number }> = [
@@ -64,31 +65,67 @@ const tableColumns: TableColumn<ReportRow>[] = [
   }
 ]
 
+function sortReportRows(rows: ReportRow[], sortField: string, sortOrder: 1 | -1): ReportRow[] {
+  if (!sortField) return rows
+  return [...rows].sort((a, b) => {
+    const va = (a as unknown as Record<string, string | number | null | undefined>)[sortField]
+    const vb = (b as unknown as Record<string, string | number | null | undefined>)[sortField]
+
+    const aEmpty = va === null || va === undefined || va === ''
+    const bEmpty = vb === null || vb === undefined || vb === ''
+    if (aEmpty && bEmpty) return 0
+    if (aEmpty) return 1
+    if (bEmpty) return -1
+    if (va === vb) return 0
+    if (typeof va === 'number' && typeof vb === 'number') {
+      return (va - vb) * sortOrder
+    }
+    return String(va).localeCompare(String(vb), 'sk', { numeric: true, sensitivity: 'base' }) * sortOrder
+  })
+}
+
 export function Reports({ onSwitch }: ReportsProps) {
+  const { reportsFilter, setReportsFilter, setSelectedRok } = useAppContext()
+
+  const [defaultYear] = useState(() => new Date().getFullYear())
   const [initialized, setInitialized] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [docType, setDocType] = useState<ReportDocType>('doklady')
-  const [periodType, setPeriodType] = useState<ReportPeriodType>('yearly')
-  const [rok, setRok] = useState<number>(() => new Date().getFullYear())
-  const [roky, setRoky] = useState<Rok[]>([])
-  const [mesiac, setMesiac] = useState<number>(() => new Date().getMonth() + 1)
+  const [roky, setRoky] = useState<Rok[]>(() => [{ Rok: defaultYear }])
   const [reportData, setReportData] = useState<ReportRow[]>([])
   const [reportGenerated, setReportGenerated] = useState(false)
+  const [excludedCount, setExcludedCount] = useState(0)
+  const [sortField, setSortField] = useState<string>('')
+  const [sortOrder, setSortOrder] = useState<1 | -1>(1)
+  const [exportingExcel, setExportingExcel] = useState(false)
   const [printCreatedAt, setPrintCreatedAt] = useState('')
+  const [printNonce, setPrintNonce] = useState(0)
 
   const reportRequestIdRef = useRef(0)
-  const pendingPrintRef = useRef(false)
+  const initialFilterRef = useRef(reportsFilter)
+  const mountedRef = useRef(true)
+
+  const docType = reportsFilter.docType
+  const periodType = reportsFilter.periodType
+  const mesiac = reportsFilter.mesiac
+  const activeRok = reportsFilter.rok ?? defaultYear
 
   useEffect(() => {
-    if (pendingPrintRef.current) {
-      pendingPrintRef.current = false
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (printNonce > 0) {
       window.print()
     }
-  }, [printCreatedAt])
+  }, [printNonce])
 
   useEffect(() => {
     let cancelled = false
     const loadRoky = async () => {
+      const currentYr = new Date().getFullYear()
       try {
         const [dokladyRoky, sportRoky] = await Promise.all([
           invoke<Rok[]>('get_roky'),
@@ -96,19 +133,33 @@ export function Reports({ onSwitch }: ReportsProps) {
         ])
         if (cancelled) return
 
-        const dataYears = new Set<number>([...dokladyRoky.map(r => r.Rok), ...sportRoky.map(r => r.Rok)])
-        const currentYr = new Date().getFullYear()
-        const allYears = new Set<number>([...dataYears, currentYr])
+        const dokladyYears = new Set<number>(dokladyRoky.map(r => r.Rok))
+        const sportYears = new Set<number>(sportRoky.map(r => r.Rok))
+        const allYears = new Set<number>([...dokladyYears, ...sportYears, currentYr])
 
-        setRoky(
-          Array.from(allYears)
-            .sort((a, b) => b - a)
-            .map(yr => ({ Rok: yr }))
-        )
+        const savedFilter = initialFilterRef.current
+        if (savedFilter.rok !== null) {
+          allYears.add(savedFilter.rok)
+        }
 
-        setRok(prevRok => (!dataYears.has(prevRok) && dataYears.size > 0 ? Math.max(...Array.from(dataYears)) : prevRok))
+        const sortedYears = Array.from(allYears)
+          .sort((a, b) => b - a)
+          .map(yr => ({ Rok: yr }))
+        setRoky(sortedYears)
+
+        if (savedFilter.rok === null) {
+          const activeDocYears = savedFilter.docType === 'doklady' ? dokladyYears : sportYears
+          const fallbackYears = activeDocYears.size > 0 ? activeDocYears : new Set<number>([...dokladyYears, ...sportYears])
+          const initialRok =
+            !fallbackYears.has(currentYr) && fallbackYears.size > 0 ? Math.max(...Array.from(fallbackYears)) : currentYr
+          setReportsFilter({ rok: initialRok })
+        }
       } catch (error) {
         if (!cancelled) {
+          setRoky([{ Rok: initialFilterRef.current.rok ?? currentYr }])
+          if (initialFilterRef.current.rok === null) {
+            setReportsFilter({ rok: currentYr })
+          }
           toastService.add({
             severity: 'error',
             summary: 'Chyba',
@@ -127,29 +178,41 @@ export function Reports({ onSwitch }: ReportsProps) {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [setReportsFilter])
 
   useEffect(() => {
     if (!initialized) return
+
+    let cancelled = false
     const requestId = ++reportRequestIdRef.current
     const command =
-      periodType === 'yearly'
+      periodType === 'year'
         ? docType === 'doklady'
           ? 'get_yearly_doklady_report'
           : 'get_yearly_sport_report'
         : docType === 'doklady'
           ? 'get_monthly_doklady_report'
           : 'get_monthly_sport_report'
-    const params = periodType === 'yearly' ? { rok } : { rok, mesiac }
+    const params = periodType === 'year' ? { rok: activeRok } : { rok: activeRok, mesiac }
 
-    invoke<ReportRow[]>(command, params)
-      .then(rows => {
-        if (requestId !== reportRequestIdRef.current) return
+    const reportPromise = invoke<ReportRow[]>(command, params)
+    const excludedPromise =
+      periodType === 'month'
+        ? invoke<number>('get_monthly_report_excluded_count', { kind: docType, rok: activeRok }).catch(() => 0)
+        : Promise.resolve(0)
+
+    Promise.all([reportPromise, excludedPromise])
+      .then(([rows, excluded]) => {
+        if (cancelled || requestId !== reportRequestIdRef.current) return
         setReportData(rows)
+        setExcludedCount(Number(excluded) || 0)
         setReportGenerated(true)
       })
       .catch(error => {
-        if (requestId !== reportRequestIdRef.current) return
+        if (cancelled || requestId !== reportRequestIdRef.current) return
+        setReportData([])
+        setExcludedCount(0)
+        setReportGenerated(false)
         toastService.add({
           severity: 'error',
           summary: 'Chyba',
@@ -158,11 +221,20 @@ export function Reports({ onSwitch }: ReportsProps) {
         })
       })
       .finally(() => {
-        if (requestId === reportRequestIdRef.current) {
+        if (!cancelled && requestId === reportRequestIdRef.current) {
           setLoading(false)
         }
       })
-  }, [initialized, docType, periodType, rok, mesiac])
+
+    return () => {
+      cancelled = true
+    }
+  }, [initialized, docType, periodType, activeRok, mesiac])
+
+  const sortedReportData = useMemo(
+    () => sortReportRows(reportData, sortField, sortOrder),
+    [reportData, sortField, sortOrder]
+  )
 
   const totalPreplatene = useMemo(() => {
     const totalCents = reportData.reduce((sum, row) => sum + toCents(row.TotalPreplatene), 0)
@@ -183,20 +255,20 @@ export function Reports({ onSwitch }: ReportsProps) {
 
   const printTitle = useMemo(() => {
     const docLabel = docType === 'doklady' ? 'Rekreačné doklady' : 'Športové doklady'
-    const periodLabel = periodType === 'yearly' ? 'Ročný report' : 'Mesačný report'
+    const periodLabel = periodType === 'year' ? 'Ročný report' : 'Mesačný report'
     return `${periodLabel} – ${docLabel}`
   }, [docType, periodType])
 
   const printPeriod = useMemo(() => {
-    if (periodType === 'yearly') {
-      return `Rok ${rok}`
+    if (periodType === 'year') {
+      return `Rok ${activeRok}`
     }
     const mesiacLabel = mesiace.find(m => m.value === mesiac)?.label || ''
-    return `${mesiacLabel} ${rok}`
-  }, [periodType, rok, mesiac])
+    return `${mesiacLabel} ${activeRok}`
+  }, [periodType, activeRok, mesiac])
 
   const printPdf = () => {
-    pendingPrintRef.current = true
+    if (loading || !sortedReportData.length) return
     setPrintCreatedAt(
       new Intl.DateTimeFormat('sk-SK', {
         year: 'numeric',
@@ -206,10 +278,64 @@ export function Reports({ onSwitch }: ReportsProps) {
         minute: '2-digit'
       }).format(new Date())
     )
+    setPrintNonce(n => n + 1)
   }
 
+  const exportExcel = async () => {
+    if (exportingExcel || loading || !sortedReportData.length) return
+    setExportingExcel(true)
+    try {
+      const kindSlug = docType === 'doklady' ? 'rekreacne' : 'sport'
+      const periodSlug =
+        periodType === 'year' ? `${activeRok}` : `${activeRok}-${String(mesiac).padStart(2, '0')}`
+      const filename = `report_${kindSlug}_${periodSlug}.xlsx`
+
+      const savedPath = await invoke<string | null>('export_report_xlsx', {
+        filename,
+        title: printTitle,
+        period: printPeriod,
+        rows: sortedReportData.map(row => ({
+          meno: row.Meno,
+          priezvisko: row.Priezvisko,
+          preplatene: row.TotalPreplatene
+        }))
+      })
+      if (!savedPath) return
+      toastService.add({
+        severity: 'success',
+        summary: 'OK',
+        detail: 'Report bol exportovaný do Excelu.',
+        life: 3000
+      })
+    } catch (error) {
+      toastService.add({
+        severity: 'error',
+        summary: 'Chyba',
+        detail: 'Chyba pri exporte do Excelu: ' + error,
+        life: 4000
+      })
+    } finally {
+      if (mountedRef.current) {
+        setExportingExcel(false)
+      }
+    }
+  }
+
+  const onSort = useCallback((event: { sortField: string; sortOrder: 1 | -1 }) => {
+    setSortField(event.sortField)
+    setSortOrder(event.sortOrder)
+  }, [])
+
+  const handleRowClick = useCallback(
+    (row: ReportRow) => {
+      setSelectedRok(`employee:${row.ID}`, activeRok)
+      onSwitch(docType === 'doklady' ? 'Doklady' : 'SportDoklady', row.ID)
+    },
+    [activeRok, docType, onSwitch, setSelectedRok]
+  )
+
   return (
-    <div className="page view-reports">
+    <div className="page view-reports has-print-view">
       <header className="page-header">
         <div className="controls">
           <UiButton
@@ -224,8 +350,17 @@ export function Reports({ onSwitch }: ReportsProps) {
           <UiButton
             severity="secondary"
             outlined
+            label="Export Excel"
+            disabled={loading || !sortedReportData.length || exportingExcel}
+            loading={exportingExcel}
+            onClick={() => void exportExcel()}
+            icon={<FileSpreadsheetIcon className="icon" />}
+          />
+          <UiButton
+            severity="secondary"
+            outlined
             label="Tlačiť"
-            disabled={!reportData.length}
+            disabled={loading || !sortedReportData.length}
             onClick={printPdf}
             icon={<PrinterIcon className="icon" />}
           />
@@ -245,9 +380,10 @@ export function Reports({ onSwitch }: ReportsProps) {
               <UiSelect
                 inputId="report-doc-type"
                 value={docType}
+                disabled={!initialized}
                 onValueChange={val => {
                   setLoading(true)
-                  setDocType(val as ReportDocType)
+                  setReportsFilter({ docType: val as ReportDocType })
                 }}
                 options={docTypeOptions}
                 optionLabel="label"
@@ -259,7 +395,7 @@ export function Reports({ onSwitch }: ReportsProps) {
           <div className="filter-divider" />
 
           <div className="filter-section">
-            <div className={`period-grid${periodType === 'monthly' ? ' period-grid--monthly' : ''}`}>
+            <div className={`period-grid${periodType === 'month' ? ' period-grid--monthly' : ''}`}>
               <div className="filter-row">
                 <label className="filter-label" htmlFor="report-period-type">
                   Obdobie
@@ -267,9 +403,10 @@ export function Reports({ onSwitch }: ReportsProps) {
                 <UiSelect
                   inputId="report-period-type"
                   value={periodType}
+                  disabled={!initialized}
                   onValueChange={val => {
                     setLoading(true)
-                    setPeriodType(val as ReportPeriodType)
+                    setReportsFilter({ periodType: val as ReportPeriodType })
                   }}
                   options={periodTypeOptions}
                   optionLabel="label"
@@ -283,10 +420,11 @@ export function Reports({ onSwitch }: ReportsProps) {
                 </label>
                 <UiSelect
                   inputId="report-rok"
-                  value={rok}
+                  value={activeRok}
+                  disabled={!initialized}
                   onValueChange={val => {
                     setLoading(true)
-                    setRok(Number(val))
+                    setReportsFilter({ rok: Number(val) })
                   }}
                   options={roky}
                   optionLabel="Rok"
@@ -294,7 +432,7 @@ export function Reports({ onSwitch }: ReportsProps) {
                 />
               </div>
 
-              {periodType === 'monthly' && (
+              {periodType === 'month' && (
                 <div className="filter-row">
                   <label className="filter-label" htmlFor="report-mesiac">
                     Mesiac
@@ -302,9 +440,10 @@ export function Reports({ onSwitch }: ReportsProps) {
                   <UiSelect
                     inputId="report-mesiac"
                     value={mesiac}
+                    disabled={!initialized}
                     onValueChange={val => {
                       setLoading(true)
-                      setMesiac(Number(val))
+                      setReportsFilter({ mesiac: Number(val) })
                     }}
                     options={mesiace}
                     optionLabel="label"
@@ -314,11 +453,32 @@ export function Reports({ onSwitch }: ReportsProps) {
               )}
             </div>
           </div>
+
+          <p className="field-hint" style={{ margin: '14px 0 0 0' }}>
+            Report zahŕňa schválené doklady s preplatenou sumou vyššou ako 0 € (vrátane archivovaných zamestnancov). Kliknutím na riadok otvoríte doklady zamestnanca.
+          </p>
         </div>
+
+        {periodType === 'month' && excludedCount > 0 && !loading && (
+          <div className="archived-banner" role="status" style={{ maxWidth: '600px', margin: '0 auto 16px' }}>
+            <span>
+              {`Upozornenie: ${excludedCount} ${pluralizeSk(excludedCount, 'schválený doklad', 'schválené doklady', 'schválených dokladov')} za rok ${activeRok} nemá platný dátum v tomto roku a nie je zahrnutých v mesačných reportoch.`}
+            </span>
+          </div>
+        )}
 
         {reportData.length > 0 || loading ? (
           <div className="table">
-            <UiDataTable value={reportData} columns={tableColumns} dataKey="ID" loading={loading} />
+            <UiDataTable
+              value={reportData}
+              columns={tableColumns}
+              dataKey="ID"
+              loading={loading}
+              sortField={sortField}
+              sortOrder={sortOrder}
+              onSort={onSort}
+              onRowClick={handleRowClick}
+            />
 
             {reportData.length > 0 && (
               <div className="totals-row">
@@ -355,7 +515,7 @@ export function Reports({ onSwitch }: ReportsProps) {
             </tr>
           </thead>
           <tbody>
-            {reportData.map(row => (
+            {sortedReportData.map(row => (
               <tr key={row.ID}>
                 <td>{row.Priezvisko}</td>
                 <td>{row.Meno}</td>

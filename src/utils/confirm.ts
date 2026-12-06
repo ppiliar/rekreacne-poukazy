@@ -1,8 +1,11 @@
+export type ConfirmSeverity = 'primary' | 'danger' | 'warn'
+
 export interface ConfirmOptions {
   header?: string
   message: string
   acceptLabel?: string
   rejectLabel?: string
+  severity?: ConfirmSeverity
   acceptClass?: string
   rejectClass?: string
   accept?: () => void | Promise<void>
@@ -15,12 +18,15 @@ export interface ConfirmService {
 
 export interface ConfirmState {
   open: boolean
+  busy: boolean
   options: ConfirmOptions | null
 }
 
 const listeners = new Set<() => void>()
+const queue: ConfirmOptions[] = []
 let confirmSnapshot: ConfirmState = {
   open: false,
+  busy: false,
   options: null
 }
 
@@ -28,6 +34,14 @@ function emit() {
   for (const listener of listeners) {
     listener()
   }
+}
+
+function advanceQueue() {
+  const next = queue.shift() ?? null
+  confirmSnapshot = next
+    ? { open: true, busy: false, options: next }
+    : { open: false, busy: false, options: null }
+  emit()
 }
 
 export function subscribeConfirm(listener: () => void): () => void {
@@ -42,30 +56,49 @@ export function getConfirmSnapshot(): ConfirmState {
 }
 
 export function resetConfirm(): void {
-  confirmSnapshot = { open: false, options: null }
+  queue.length = 0
+  confirmSnapshot = { open: false, busy: false, options: null }
   emit()
 }
 
 export const confirmService: ConfirmService = {
   require(options: ConfirmOptions) {
-    confirmSnapshot = { open: true, options }
+    if (confirmSnapshot.open) {
+      queue.push(options)
+      return
+    }
+    confirmSnapshot = { open: true, busy: false, options }
     emit()
   }
 }
 
 export async function handleConfirmAccept(): Promise<void> {
+  if (!confirmSnapshot.open || confirmSnapshot.busy) return
   const opts = confirmSnapshot.options
-  confirmSnapshot = { open: false, options: null }
+
+  if (!opts?.accept) {
+    advanceQueue()
+    return
+  }
+
+  confirmSnapshot = { ...confirmSnapshot, busy: true }
   emit()
-  if (opts?.accept) {
+
+  try {
     await opts.accept()
+  } catch (error) {
+    console.error('[confirm] Accept handler failed:', error)
+  } finally {
+    if (confirmSnapshot.options === opts) {
+      advanceQueue()
+    }
   }
 }
 
 export function handleConfirmReject(): void {
+  if (!confirmSnapshot.open || confirmSnapshot.busy) return
   const opts = confirmSnapshot.options
-  confirmSnapshot = { open: false, options: null }
-  emit()
+  advanceQueue()
   if (opts?.reject) {
     opts.reject()
   }

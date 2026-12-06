@@ -38,11 +38,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-ci-bun-
 
-      - name: Setup Rust stable toolchain
+      - name: Setup Rust toolchain
         shell: pwsh
+        working-directory: src-tauri
         run: |
-          rustup toolchain install stable --component clippy
-          rustup default stable
+          rustup show active-toolchain
           rustc --version
           cargo --version
 
@@ -76,9 +76,13 @@ jobs:
       - name: Run Playwright E2E tests
         run: bun run test:e2e
 
-      - name: Run Rust unit tests
+      - name: Run Rust unit tests (default)
         working-directory: src-tauri
         run: cargo test --locked
+
+      - name: Run Rust unit tests (portable)
+        working-directory: src-tauri
+        run: cargo test --locked --features portable
 
       - name: Run Rust clippy (default)
         working-directory: src-tauri

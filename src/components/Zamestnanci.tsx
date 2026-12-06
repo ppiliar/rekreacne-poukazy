@@ -1,20 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { open, save } from '@tauri-apps/plugin-dialog'
 import {
   Archive as ArchiveIcon,
   ArchiveRestore as ArchiveRestoreIcon,
   ChartBar as ChartBarIcon,
   DatabaseBackup as DatabaseBackupIcon,
+  Download as DownloadIcon,
   Dumbbell as DumbbellIcon,
   FileText as FileTextIcon,
   Pencil as PencilIcon,
   Plus as PlusIcon,
   Search as SearchIcon,
   Trash2 as Trash2Icon,
+  Upload as UploadIcon,
   X as XIcon
 } from 'lucide-react'
 import { useAppContext } from '../context/AppContext'
+import { EmployeeImportDialog } from './EmployeeImportDialog'
 import { ThemeToggle } from './ThemeToggle'
 import { UiButton } from './ui/UiButton'
 import { UiDataTable, type TableColumn } from './ui/UiDataTable'
@@ -24,7 +26,8 @@ import { UiTag } from './ui/UiTag'
 import { UiTooltip } from './ui/UiTooltip'
 import type { EmployeeFilter, ViewName, Zamestnanec } from '../types/models'
 import { confirmService } from '../utils/confirm'
-import { formatDate } from '../utils/dateFormat'
+import { MAX_PREPLATENIE } from '../utils/money'
+import { formatDecimal } from '../utils/numberFormat'
 import { normalizeForSearch, pluralizeSk } from '../utils/text'
 import { toastService } from '../utils/toast'
 
@@ -33,15 +36,29 @@ export interface ViewProps {
 }
 
 export function Zamestnanci({ onSwitch }: ViewProps) {
-  const { getUiState, updateUiState, setCurrentEmployee: setCtxEmployee } = useAppContext()
+  const { getUiState, updateUiState, setCurrentEmployee: setCtxEmployee, resetSessionState } = useAppContext()
 
+  const [currentYear] = useState(() => new Date().getFullYear())
   const [zamestnanci, setZamestnanci] = useState<Zamestnanec[]>([])
   const [search, setSearch] = useState<string>(() => getUiState().zamestnanciSearch)
   const [employeeFilter, setEmployeeFilter] = useState<EmployeeFilter>(() => getUiState().zamestnanciFilter)
   const [sortField, setSortField] = useState<string>(() => getUiState().zamestnanciSortField || 'Priezvisko')
-  const [sortOrder, setSortOrder] = useState<number>(() => getUiState().zamestnanciSortOrder || 1)
+  const [sortOrder, setSortOrder] = useState<1 | -1>(() => (getUiState().zamestnanciSortOrder === -1 ? -1 : 1))
   const [loading, setLoading] = useState(true)
   const [backupMenuOpen, setBackupMenuOpen] = useState(false)
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [importDialogOpen, setImportDialogOpen] = useState(false)
+  const [restoringId, setRestoringId] = useState<number | null>(null)
+
+  const loadRequestIdRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const handleSearchChange = useCallback(
     (value: string) => {
@@ -60,11 +77,14 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
   )
 
   const loadZamestnanci = useCallback(async () => {
+    const requestId = ++loadRequestIdRef.current
     setLoading(true)
     try {
       const list = await invoke<Zamestnanec[]>('get_zamestnanci')
+      if (!mountedRef.current || requestId !== loadRequestIdRef.current) return
       setZamestnanci(list)
     } catch (error) {
+      if (!mountedRef.current || requestId !== loadRequestIdRef.current) return
       toastService.add({
         severity: 'error',
         summary: 'Chyba',
@@ -72,37 +92,33 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         life: 4000
       })
     } finally {
-      setLoading(false)
+      if (mountedRef.current && requestId === loadRequestIdRef.current) {
+        setLoading(false)
+      }
     }
   }, [])
 
   useEffect(() => {
-    let cancelled = false
+    const requestId = ++loadRequestIdRef.current
     invoke<Zamestnanec[]>('get_zamestnanci')
       .then(list => {
-        if (!cancelled) {
-          setZamestnanci(list)
-        }
+        if (!mountedRef.current || requestId !== loadRequestIdRef.current) return
+        setZamestnanci(list)
       })
       .catch(error => {
-        if (!cancelled) {
-          toastService.add({
-            severity: 'error',
-            summary: 'Chyba',
-            detail: 'Chyba pri načítaní zamestnancov: ' + error,
-            life: 4000
-          })
-        }
+        if (!mountedRef.current || requestId !== loadRequestIdRef.current) return
+        toastService.add({
+          severity: 'error',
+          summary: 'Chyba',
+          detail: 'Chyba pri načítaní zamestnancov: ' + error,
+          life: 4000
+        })
       })
       .finally(() => {
-        if (!cancelled) {
+        if (mountedRef.current && requestId === loadRequestIdRef.current) {
           setLoading(false)
         }
       })
-
-    return () => {
-      cancelled = true
-    }
   }, [])
 
   const activeCount = useMemo(
@@ -135,19 +151,15 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
     })
   }, [statusFilteredZamestnanci, search])
 
-  const countLabel = useMemo(() => {
-    const total = statusFilteredZamestnanci.length
-    const filtered = filteredZamestnanci.length
-    if (search.trim()) {
-      return `${filtered} z ${total}`
-    }
-    return `${total} ${pluralizeSk(total, 'zamestnanec', 'zamestnanci', 'zamestnancov')}`
+  const searchCountLabel = useMemo(() => {
+    if (!search.trim()) return ''
+    return `${filteredZamestnanci.length} z ${statusFilteredZamestnanci.length}`
   }, [statusFilteredZamestnanci.length, filteredZamestnanci.length, search])
 
   const onSort = useCallback(
-    (event: { sortField: string; sortOrder: number }) => {
+    (event: { sortField: string; sortOrder: 1 | -1 }) => {
       const nextField = event.sortField || 'Priezvisko'
-      const nextOrder = event.sortOrder || 1
+      const nextOrder: 1 | -1 = event.sortOrder === -1 ? -1 : 1
       setSortField(nextField)
       setSortOrder(nextOrder)
       updateUiState({
@@ -180,11 +192,10 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
 
       confirmService.require({
         header: 'Potvrdenie archivácie',
-        message: `Naozaj archivovať ${name}? Doklady a reporty zostanú zachované, ale nebude možné pridávať nové doklady.`,
+        message: `Naozaj archivovať ${name}? Doklady a reporty zostanú zachované iba na čítanie, kým zamestnanca neobnovíte.`,
         acceptLabel: 'Archivovať',
         rejectLabel: 'Zrušiť',
-        acceptClass: 'p-button-danger',
-        rejectClass: 'p-button-secondary',
+        severity: 'danger',
         accept: async () => {
           try {
             await invoke('archive_zamestnanec', { id: zamId })
@@ -206,16 +217,22 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         toastService.add({ severity: 'error', summary: 'Chyba', detail: 'Neplatné ID zamestnanca', life: 4000 })
         return
       }
+      if (restoringId !== null) return
 
+      setRestoringId(zamId)
       try {
         await invoke('restore_zamestnanec', { id: zamId })
         await loadZamestnanci()
         toastService.add({ severity: 'success', summary: 'OK', detail: 'Zamestnanec bol obnovený', life: 2500 })
       } catch (error) {
         toastService.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri obnove: ' + error, life: 4000 })
+      } finally {
+        if (mountedRef.current) {
+          setRestoringId(null)
+        }
       }
     },
-    [loadZamestnanci]
+    [loadZamestnanci, restoringId]
   )
 
   const remove = useCallback(
@@ -230,12 +247,11 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
       const name = zam ? `${zam.Meno} ${zam.Priezvisko}` : 'zamestnanca'
 
       confirmService.require({
-        header: 'Potvrdenie',
+        header: 'Potvrdenie odstránenia',
         message: `Naozaj natrvalo odstrániť ${name}?`,
-        acceptLabel: 'Áno',
-        rejectLabel: 'Nie',
-        acceptClass: 'p-button-danger',
-        rejectClass: 'p-button-secondary',
+        acceptLabel: 'Odstrániť',
+        rejectLabel: 'Zrušiť',
+        severity: 'danger',
         accept: async () => {
           try {
             await invoke('remove_zamestnanec', { id: zamId })
@@ -251,16 +267,11 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
   )
 
   const exportBackup = useCallback(async () => {
+    if (backupBusy) return
+    setBackupBusy(true)
     try {
-      const today = formatDate(new Date()) || 'zaloha'
-      const destPath = await save({
-        title: 'Exportovať zálohu databázy',
-        defaultPath: `rekredb-zaloha-${today}.db`,
-        filters: [{ name: 'SQLite databáza', extensions: ['db'] }]
-      })
-      if (!destPath) return
-
-      await invoke('export_backup', { destPath })
+      const exportedPath = await invoke<string | null>('export_backup')
+      if (!exportedPath) return
       toastService.add({
         severity: 'success',
         summary: 'OK',
@@ -274,31 +285,31 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         detail: 'Chyba pri exporte zálohy: ' + error,
         life: 4000
       })
+    } finally {
+      if (mountedRef.current) {
+        setBackupBusy(false)
+      }
     }
-  }, [])
+  }, [backupBusy])
 
   const restoreBackup = useCallback(async () => {
+    if (backupBusy) return
+    setBackupBusy(true)
     try {
-      const selected = await open({
-        title: 'Vybrať zálohu databázy na obnovu',
-        multiple: false,
-        directory: false,
-        filters: [{ name: 'SQLite databáza', extensions: ['db'] }]
-      })
-      if (!selected || Array.isArray(selected)) return
+      const selectedFileName = await invoke<string | null>('pick_restore_backup_file')
+      if (!selectedFileName) return
 
-      const sourcePath = selected
       confirmService.require({
         header: 'Potvrdenie obnovy databázy',
-        message:
-          'Obnovením zálohy sa prepíšu aktuálne dáta (pred obnovou sa vytvorí bezpečnostná záloha). Naozaj pokračovať?',
+        message: `Obnovením zálohy „${selectedFileName}“ sa prepíšu aktuálne dáta (pred obnovou sa vytvorí bezpečnostná záloha). Naozaj pokračovať?`,
         acceptLabel: 'Obnoviť',
         rejectLabel: 'Zrušiť',
-        acceptClass: 'p-button-danger',
-        rejectClass: 'p-button-secondary',
+        severity: 'danger',
         accept: async () => {
+          setBackupBusy(true)
           try {
-            await invoke('restore_backup', { sourcePath })
+            await invoke('restore_backup')
+            resetSessionState()
             await loadZamestnanci()
             toastService.add({
               severity: 'success',
@@ -313,6 +324,10 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
               detail: 'Chyba pri obnove databázy: ' + error,
               life: 4000
             })
+          } finally {
+            if (mountedRef.current) {
+              setBackupBusy(false)
+            }
           }
         }
       })
@@ -323,35 +338,53 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         detail: 'Chyba pri výbere zálohy: ' + error,
         life: 4000
       })
+    } finally {
+      if (mountedRef.current) {
+        setBackupBusy(false)
+      }
     }
-  }, [loadZamestnanci])
+  }, [backupBusy, loadZamestnanci, resetSessionState])
 
   const backupMenuItems = useMemo<DropdownMenuOption[]>(
     () => [
       {
         label: 'Exportovať zálohu',
+        icon: <DownloadIcon className="icon" />,
+        disabled: backupBusy,
         command: () => {
           void exportBackup()
         }
       },
       {
         label: 'Obnoviť zo zálohy',
+        icon: <UploadIcon className="icon" />,
+        destructive: true,
+        separatorBefore: true,
+        disabled: backupBusy,
         command: () => {
           void restoreBackup()
         }
       }
     ],
-    [exportBackup, restoreBackup]
+    [backupBusy, exportBackup, restoreBackup]
+  )
+
+  const handleRowClick = useCallback(
+    (row: Zamestnanec) => {
+      setCurrentEmployee(row.ID)
+      onSwitch('Doklady', row.ID)
+    },
+    [setCurrentEmployee, onSwitch]
   )
 
   const tableColumns = useMemo<TableColumn<Zamestnanec>[]>(
     () => [
-      { key: 'Meno', label: 'Meno', sortable: true, width: '220px' },
+      { key: 'Meno', label: 'Meno', sortable: true, minWidth: '140px' },
       {
         key: 'Priezvisko',
         label: 'Priezvisko',
         sortable: true,
-        width: '240px',
+        minWidth: '170px',
         render: data => (
           <div className="surname-cell">
             <span>{data.Priezvisko}</span>
@@ -362,91 +395,195 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         )
       },
       {
+        key: 'cerpanie',
+        label: `Čerpanie (${currentYear})`,
+        sortable: true,
+        sortValue: row => (row.RekrePreplateneRok ?? 0) + (row.SportPreplateneRok ?? 0),
+        minWidth: '210px',
+        render: data => {
+          const rekreUsed = Number(data.RekrePreplateneRok ?? 0)
+          const sportUsed = Number(data.SportPreplateneRok ?? 0)
+          const rekreRem = Math.max(0, MAX_PREPLATENIE - rekreUsed)
+          const sportRem = Math.max(0, MAX_PREPLATENIE - sportUsed)
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '12px' }}>
+              <span
+                className="table-num"
+                title={`Rekreačné ${currentYear}: vyčerpané ${formatDecimal(rekreUsed)} € (zostáva ${formatDecimal(rekreRem)} €)`}
+              >
+                <span style={{ color: 'var(--ui-text-muted)' }}>Rekr.: </span>
+                <strong>{formatDecimal(rekreUsed)} €</strong>
+                <span style={{ color: 'var(--ui-text-muted)' }}> / {formatDecimal(MAX_PREPLATENIE)} €</span>
+              </span>
+              <span
+                className="table-num"
+                title={`Športové ${currentYear}: vyčerpané ${formatDecimal(sportUsed)} € (zostáva ${formatDecimal(sportRem)} €)`}
+              >
+                <span style={{ color: 'var(--ui-text-muted)' }}>Šport: </span>
+                <strong>{formatDecimal(sportUsed)} €</strong>
+                <span style={{ color: 'var(--ui-text-muted)' }}> / {formatDecimal(MAX_PREPLATENIE)} €</span>
+              </span>
+            </div>
+          )
+        }
+      },
+      {
+        key: 'DokladyCount',
+        label: 'Doklady',
+        sortable: true,
+        align: 'right',
+        minWidth: '120px',
+        render: data => {
+          const docCount = Number(data.DokladyCount ?? 0)
+          const pendingCount = Number(data.CakajuceCount ?? 0)
+          return (
+            <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px' }}>
+              <span className="table-num">{docCount}</span>
+              {pendingCount > 0 && (
+                <UiTag value={`${pendingCount} čak.`} severity="warn" />
+              )}
+            </div>
+          )
+        }
+      },
+      {
         key: 'actions',
         label: 'Akcie',
         align: 'right',
-        width: '220px',
-        render: data => (
-          <div className="row-actions">
-            <UiTooltip text="Rekreačné doklady">
-              <UiButton
-                severity="primary"
-                rounded
-                text
-                aria-label="Rekreačné doklady"
-                onClick={() => {
-                  setCurrentEmployee(data.ID)
-                  onSwitch('Doklady', data.ID)
-                }}
-                icon={<FileTextIcon className="icon" />}
-              />
-            </UiTooltip>
-            <UiTooltip text="Športové doklady">
-              <UiButton
-                severity="info"
-                rounded
-                text
-                aria-label="Športové doklady"
-                onClick={() => {
-                  setCurrentEmployee(data.ID)
-                  onSwitch('SportDoklady', data.ID)
-                }}
-                icon={<DumbbellIcon className="icon" />}
-              />
-            </UiTooltip>
-            <UiTooltip text="Upraviť zamestnanca">
-              <UiButton
-                severity="warn"
-                rounded
-                text
-                aria-label="Upraviť zamestnanca"
-                onClick={() => {
-                  setCurrentEmployee(data.ID)
-                  onSwitch('ZamestnanciEdit', data.ID)
-                }}
-                icon={<PencilIcon className="icon" />}
-              />
-            </UiTooltip>
-            {Number(data.Archivovany ?? 0) !== 0 ? (
-              <UiTooltip text="Obnoviť zamestnanca">
+        width: '230px',
+        render: data => {
+          const isArchived = Number(data.Archivovany ?? 0) !== 0
+          const hasVouchers = Number(data.DokladyCount ?? 0) > 0
+          const isRestoring = restoringId === data.ID
+
+          return (
+            <div className="row-actions" onClick={e => e.stopPropagation()}>
+              <UiTooltip text="Rekreačné doklady">
                 <UiButton
                   severity="primary"
                   rounded
                   text
-                  aria-label="Obnoviť zamestnanca"
-                  onClick={() => void restore(data.ID)}
-                  icon={<ArchiveRestoreIcon className="icon" />}
+                  aria-label="Rekreačné doklady"
+                  onClick={e => {
+                    e.stopPropagation()
+                    setCurrentEmployee(data.ID)
+                    onSwitch('Doklady', data.ID)
+                  }}
+                  icon={<FileTextIcon className="icon" />}
                 />
               </UiTooltip>
-            ) : Number(data.DokladyCount ?? 0) > 0 ? (
-              <UiTooltip text="Archivovať zamestnanca">
+              <UiTooltip text="Športové doklady">
                 <UiButton
-                  severity="danger"
+                  severity="info"
                   rounded
                   text
-                  aria-label="Archivovať zamestnanca"
-                  onClick={() => archive(data.ID)}
-                  icon={<ArchiveIcon className="icon" />}
+                  aria-label="Športové doklady"
+                  onClick={e => {
+                    e.stopPropagation()
+                    setCurrentEmployee(data.ID)
+                    onSwitch('SportDoklady', data.ID)
+                  }}
+                  icon={<DumbbellIcon className="icon" />}
                 />
               </UiTooltip>
-            ) : (
-              <UiTooltip text="Odstrániť zamestnanca">
+              <UiTooltip text="Upraviť zamestnanca">
                 <UiButton
-                  severity="danger"
+                  severity="warn"
                   rounded
                   text
-                  aria-label="Odstrániť zamestnanca"
-                  onClick={() => remove(data.ID)}
-                  icon={<Trash2Icon className="icon" />}
+                  aria-label="Upraviť zamestnanca"
+                  onClick={e => {
+                    e.stopPropagation()
+                    setCurrentEmployee(data.ID)
+                    onSwitch('ZamestnanciEdit', data.ID)
+                  }}
+                  icon={<PencilIcon className="icon" />}
                 />
               </UiTooltip>
-            )}
-          </div>
-        )
+              {isArchived ? (
+                <>
+                  <UiTooltip text="Obnoviť zamestnanca">
+                    <UiButton
+                      severity="primary"
+                      rounded
+                      text
+                      disabled={restoringId !== null}
+                      loading={isRestoring}
+                      aria-label="Obnoviť zamestnanca"
+                      onClick={e => {
+                        e.stopPropagation()
+                        void restore(data.ID)
+                      }}
+                      icon={<ArchiveRestoreIcon className="icon" />}
+                    />
+                  </UiTooltip>
+                  {!hasVouchers && (
+                    <UiTooltip text="Odstrániť zamestnanca">
+                      <UiButton
+                        severity="danger"
+                        rounded
+                        text
+                        disabled={restoringId !== null}
+                        aria-label="Odstrániť zamestnanca"
+                        onClick={e => {
+                          e.stopPropagation()
+                          remove(data.ID)
+                        }}
+                        icon={<Trash2Icon className="icon" />}
+                      />
+                    </UiTooltip>
+                  )}
+                </>
+              ) : hasVouchers ? (
+                <UiTooltip text="Archivovať zamestnanca">
+                  <UiButton
+                    severity="danger"
+                    rounded
+                    text
+                    aria-label="Archivovať zamestnanca"
+                    onClick={e => {
+                      e.stopPropagation()
+                      archive(data.ID)
+                    }}
+                    icon={<ArchiveIcon className="icon" />}
+                  />
+                </UiTooltip>
+              ) : (
+                <UiTooltip text="Odstrániť zamestnanca">
+                  <UiButton
+                    severity="danger"
+                    rounded
+                    text
+                    aria-label="Odstrániť zamestnanca"
+                    onClick={e => {
+                      e.stopPropagation()
+                      remove(data.ID)
+                    }}
+                    icon={<Trash2Icon className="icon" />}
+                  />
+                </UiTooltip>
+              )}
+            </div>
+          )
+        }
       }
     ],
-    [employeeFilter, setCurrentEmployee, onSwitch, restore, archive, remove]
+    [currentYear, employeeFilter, restoringId, setCurrentEmployee, onSwitch, restore, archive, remove]
   )
+
+  const emptyStateMessage = useMemo(() => {
+    if (search.trim()) {
+      return `Pre výraz „${search.trim()}“ sa nenašli žiadni zamestnanci.`
+    }
+    if (employeeFilter === 'archived') {
+      return 'V archíve nie sú žiadni zamestnanci.'
+    }
+    if (employeeFilter === 'active' && activeCount === 0 && archivedCount > 0) {
+      const archivedWord = pluralizeSk(archivedCount, 'archivovaný zamestnanec', 'archivovaní zamestnanci', 'archivovaných zamestnancov')
+      return `V zozname aktívnych zamestnancov nie sú žiadne záznamy (${archivedCount} ${archivedWord} v archíve).`
+    }
+    return 'Zatiaľ nie sú evidovaní žiadni zamestnanci. Kliknite na „Pridať zamestnanca“.'
+  }, [search, employeeFilter, activeCount, archivedCount])
 
   return (
     <div className="page">
@@ -457,6 +594,14 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
             label="Pridať zamestnanca"
             onClick={() => onSwitch('ZamestnanciAdd')}
             icon={<PlusIcon className="icon" />}
+          />
+          <UiButton
+            className="control-button"
+            severity="secondary"
+            outlined
+            label="Importovať"
+            onClick={() => setImportDialogOpen(true)}
+            icon={<UploadIcon className="icon" />}
           />
         </div>
         <div className="controls-right">
@@ -469,6 +614,8 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
                 className="control-button"
                 severity="secondary"
                 outlined
+                disabled={backupBusy}
+                loading={backupBusy}
                 label="Záloha"
                 icon={<DatabaseBackupIcon className="icon" />}
               />
@@ -516,7 +663,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
                 {`Všetci (${zamestnanci.length})`}
               </UiButton>
             </div>
-            {search.trim() && <span className="count-badge">{countLabel}</span>}
+            {searchCountLabel && <span className="count-badge">{searchCountLabel}</span>}
           </div>
 
           <div className="search-wrap">
@@ -555,18 +702,17 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
             sortField={sortField}
             sortOrder={sortOrder}
             onSort={onSort}
-            empty={
-              <div className="empty-state">
-                {search.trim()
-                  ? `Pre výraz „${search.trim()}“ sa nenašli žiadni zamestnanci.`
-                  : employeeFilter === 'archived'
-                    ? 'V archíve nie sú žiadni zamestnanci.'
-                    : 'Zatiaľ nie sú evidovaní žiadni zamestnanci. Kliknite na „Pridať zamestnanca“.'}
-              </div>
-            }
+            onRowClick={handleRowClick}
+            empty={<div className="empty-state">{emptyStateMessage}</div>}
           />
         </div>
       </main>
+
+      <EmployeeImportDialog
+        open={importDialogOpen}
+        onOpenChange={setImportDialogOpen}
+        onImported={loadZamestnanci}
+      />
     </div>
   )
 }

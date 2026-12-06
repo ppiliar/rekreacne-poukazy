@@ -21,6 +21,7 @@ export function UiInput({
     <input
       ref={ref}
       value={value ?? ''}
+      aria-invalid={invalid || undefined}
       className={classes}
       onChange={e => onValueChange?.(e.target.value)}
       {...rest}

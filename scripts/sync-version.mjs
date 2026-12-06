@@ -2,6 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,10 +40,18 @@ updateFile(
   (_, p1) => `${p1}"${version}"`
 );
 
-updateFile(
-  "src-tauri/Cargo.lock",
-  /(\[\[package\]\]\r?\nname = "rekreacne-poukazy"\r?\nversion = )"\d+\.\d+\.\d+"/,
-  (_, p1) => `${p1}"${version}"`
-);
+try {
+  execFileSync(
+    "cargo",
+    ["update", "--workspace", "--offline", "--manifest-path", path.join(rootDir, "src-tauri", "Cargo.toml")],
+    { stdio: "inherit" }
+  );
+} catch {
+  updateFile(
+    "src-tauri/Cargo.lock",
+    /(\[\[package\]\]\r?\nname = "rekreacne-poukazy"\r?\nversion = )"\d+\.\d+\.\d+"/,
+    (_, p1) => `${p1}"${version}"`
+  );
+}
 
 console.log(`Synced Tauri/Rust files to version ${version}`);
