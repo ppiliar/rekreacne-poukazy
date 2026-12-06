@@ -382,21 +382,24 @@ function buildReportRows<
 function withEmployeeMeta(z: Zamestnanec, rok: number): Zamestnanec {
   const empDoklady = doklady.filter(d => d.ZAM_ID === z.ID)
   const empSport = sportDoklady.filter(d => d.ZAM_ID === z.ID)
+  const empDokladyYear = empDoklady.filter(d => d.Rok === rok)
+  const empSportYear = empSport.filter(d => d.Rok === rok)
 
-  const rekreCents = empDoklady
-    .filter(d => d.Rok === rok && d.Schvalene === 'Schválené')
+  const rekreCents = empDokladyYear
+    .filter(d => d.Schvalene === 'Schválené')
     .reduce((sum, d) => sum + toCents(d.Preplatene), 0)
-  const sportCents = empSport
-    .filter(d => d.Rok === rok && d.Schvalene === 'Schválené')
+  const sportCents = empSportYear
+    .filter(d => d.Schvalene === 'Schválené')
     .reduce((sum, d) => sum + toCents(d.Preplatene), 0)
   const cakajuceCount =
-    empDoklady.filter(d => d.Schvalene === 'Čakajúce').length +
-    empSport.filter(d => d.Schvalene === 'Čakajúce').length
+    empDokladyYear.filter(d => d.Schvalene === 'Čakajúce').length +
+    empSportYear.filter(d => d.Schvalene === 'Čakajúce').length
 
   return {
     ...z,
     Archivovany: z.Archivovany ?? 0,
     DokladyCount: empDoklady.length + empSport.length,
+    DokladyCountRok: empDokladyYear.length + empSportYear.length,
     RekrePreplateneRok: fromCents(rekreCents),
     SportPreplateneRok: fromCents(sportCents),
     CakajuceCount: cakajuceCount

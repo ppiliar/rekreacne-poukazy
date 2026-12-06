@@ -22,9 +22,10 @@ import { UiButton } from './ui/UiButton'
 import { UiDataTable, type TableColumn } from './ui/UiDataTable'
 import { UiDropdownMenu, type DropdownMenuOption } from './ui/UiDropdownMenu'
 import { UiInput } from './ui/UiInput'
+import { UiSelect } from './ui/UiSelect'
 import { UiTag } from './ui/UiTag'
 import { UiTooltip } from './ui/UiTooltip'
-import type { EmployeeFilter, ViewName, Zamestnanec } from '../types/models'
+import type { EmployeeFilter, Rok, ViewName, Zamestnanec } from '../types/models'
 import { confirmService } from '../utils/confirm'
 import { MAX_PREPLATENIE } from '../utils/money'
 import { formatDecimal } from '../utils/numberFormat'
@@ -35,10 +36,31 @@ export interface ViewProps {
   onSwitch: (componentName: ViewName, data?: unknown) => void
 }
 
+function buildSortedYears(years: number[]): Rok[] {
+  const yearSet = new Set<number>()
+  for (const yr of years) {
+    if (Number.isInteger(yr) && yr >= 1900 && yr <= 2100) {
+      yearSet.add(yr)
+    }
+  }
+  return Array.from(yearSet)
+    .sort((a, b) => b - a)
+    .map(Rok => ({ Rok }))
+}
+
 export function Zamestnanci({ onSwitch }: ViewProps) {
-  const { getUiState, updateUiState, setCurrentEmployee: setCtxEmployee, resetSessionState } = useAppContext()
+  const {
+    getUiState,
+    updateUiState,
+    setCurrentEmployee: setCtxEmployee,
+    setSelectedRok,
+    resetSessionState
+  } = useAppContext()
 
   const [currentYear] = useState(() => new Date().getFullYear())
+  const [selectedRok, setSelectedRokState] = useState<number>(() => getUiState().zamestnanciRok)
+  const [onlyPending, setOnlyPending] = useState<boolean>(() => getUiState().zamestnanciOnlyPending)
+  const [roky, setRoky] = useState<Rok[]>(() => buildSortedYears([currentYear, getUiState().zamestnanciRok]))
   const [zamestnanci, setZamestnanci] = useState<Zamestnanec[]>([])
   const [search, setSearch] = useState<string>(() => getUiState().zamestnanciSearch)
   const [employeeFilter, setEmployeeFilter] = useState<EmployeeFilter>(() => getUiState().zamestnanciFilter)
@@ -51,6 +73,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
   const [restoringId, setRestoringId] = useState<number | null>(null)
 
   const loadRequestIdRef = useRef(0)
+  const metaRequestIdRef = useRef(0)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -76,31 +99,103 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
     [updateUiState]
   )
 
-  const loadZamestnanci = useCallback(async () => {
-    const requestId = ++loadRequestIdRef.current
-    setLoading(true)
-    try {
-      const list = await invoke<Zamestnanec[]>('get_zamestnanci')
-      if (!mountedRef.current || requestId !== loadRequestIdRef.current) return
-      setZamestnanci(list)
-    } catch (error) {
-      if (!mountedRef.current || requestId !== loadRequestIdRef.current) return
-      toastService.add({
-        severity: 'error',
-        summary: 'Chyba',
-        detail: 'Chyba pri načítaní zamestnancov: ' + error,
-        life: 4000
-      })
-    } finally {
-      if (mountedRef.current && requestId === loadRequestIdRef.current) {
-        setLoading(false)
+  const handleRokChange = useCallback(
+    (nextRok: number) => {
+      if (!Number.isInteger(nextRok) || nextRok === selectedRok) return
+      setLoading(true)
+      setSelectedRokState(nextRok)
+      updateUiState({ zamestnanciRok: nextRok })
+      setRoky(prev => buildSortedYears([...prev.map(r => r.Rok), currentYear, nextRok]))
+    },
+    [selectedRok, currentYear, updateUiState]
+  )
+
+  const handleToggleOnlyPending = useCallback(() => {
+    const next = !onlyPending
+    setOnlyPending(next)
+    updateUiState({ zamestnanciOnlyPending: next })
+  }, [onlyPending, updateUiState])
+
+  const handleClearOnlyPending = useCallback(() => {
+    setOnlyPending(false)
+    updateUiState({ zamestnanciOnlyPending: false })
+  }, [updateUiState])
+
+  const loadRoky = useCallback(
+    async (ensureRok?: number) => {
+      const requestId = ++metaRequestIdRef.current
+      const [dokladyRoky, sportRoky] = await Promise.all([
+        invoke<Rok[]>('get_roky').catch(() => [] as Rok[]),
+        invoke<Rok[]>('get_sport_roky').catch(() => [] as Rok[])
+      ])
+      if (!mountedRef.current || requestId !== metaRequestIdRef.current) return
+
+      const allYears = [
+        currentYear,
+        ensureRok ?? getUiState().zamestnanciRok,
+        ...(Array.isArray(dokladyRoky) ? dokladyRoky.map(r => r.Rok) : []),
+        ...(Array.isArray(sportRoky) ? sportRoky.map(r => r.Rok) : [])
+      ]
+      setRoky(buildSortedYears(allYears))
+    },
+    [currentYear, getUiState]
+  )
+
+  const loadZamestnanci = useCallback(
+    async (targetRok?: number) => {
+      const rokToLoad = targetRok ?? selectedRok
+      const requestId = ++loadRequestIdRef.current
+      setLoading(true)
+      try {
+        const list = await invoke<Zamestnanec[]>('get_zamestnanci', { rok: rokToLoad })
+        if (!mountedRef.current || requestId !== loadRequestIdRef.current) return
+        setZamestnanci(list)
+      } catch (error) {
+        if (!mountedRef.current || requestId !== loadRequestIdRef.current) return
+        toastService.add({
+          severity: 'error',
+          summary: 'Chyba',
+          detail: 'Chyba pri načítaní zamestnancov: ' + error,
+          life: 4000
+        })
+      } finally {
+        if (mountedRef.current && requestId === loadRequestIdRef.current) {
+          setLoading(false)
+        }
       }
-    }
-  }, [])
+    },
+    [selectedRok]
+  )
+
+  const refreshAll = useCallback(
+    async (targetRok?: number) => {
+      await Promise.all([loadZamestnanci(targetRok), loadRoky(targetRok)])
+    },
+    [loadZamestnanci, loadRoky]
+  )
+
+  useEffect(() => {
+    const requestId = ++metaRequestIdRef.current
+    Promise.all([
+      invoke<Rok[]>('get_roky').catch(() => [] as Rok[]),
+      invoke<Rok[]>('get_sport_roky').catch(() => [] as Rok[])
+    ])
+      .then(([dokladyRoky, sportRoky]) => {
+        if (!mountedRef.current || requestId !== metaRequestIdRef.current) return
+        const allYears = [
+          currentYear,
+          getUiState().zamestnanciRok,
+          ...(Array.isArray(dokladyRoky) ? dokladyRoky.map(r => r.Rok) : []),
+          ...(Array.isArray(sportRoky) ? sportRoky.map(r => r.Rok) : [])
+        ]
+        setRoky(buildSortedYears(allYears))
+      })
+      .catch(() => {})
+  }, [currentYear, getUiState])
 
   useEffect(() => {
     const requestId = ++loadRequestIdRef.current
-    invoke<Zamestnanec[]>('get_zamestnanci')
+    invoke<Zamestnanec[]>('get_zamestnanci', { rok: selectedRok })
       .then(list => {
         if (!mountedRef.current || requestId !== loadRequestIdRef.current) return
         setZamestnanci(list)
@@ -119,7 +214,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
           setLoading(false)
         }
       })
-  }, [])
+  }, [selectedRok])
 
   const activeCount = useMemo(
     () => zamestnanci.filter(z => Number(z.Archivovany ?? 0) === 0).length,
@@ -140,21 +235,48 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
     return zamestnanci
   }, [zamestnanci, employeeFilter])
 
+  const pendingEmployeesCount = useMemo(
+    () => statusFilteredZamestnanci.filter(z => Number(z.CakajuceCount ?? 0) > 0).length,
+    [statusFilteredZamestnanci]
+  )
+
+  const pendingFilteredZamestnanci = useMemo(() => {
+    if (!onlyPending) return statusFilteredZamestnanci
+    return statusFilteredZamestnanci.filter(z => Number(z.CakajuceCount ?? 0) > 0)
+  }, [statusFilteredZamestnanci, onlyPending])
+
   const filteredZamestnanci = useMemo(() => {
     const normalizedQuery = normalizeForSearch(search)
-    if (!normalizedQuery) return statusFilteredZamestnanci
+    if (!normalizedQuery) return pendingFilteredZamestnanci
 
     const tokens = normalizedQuery.split(' ').filter(Boolean)
-    return statusFilteredZamestnanci.filter(data => {
+    return pendingFilteredZamestnanci.filter(data => {
       const fullName = normalizeForSearch(`${data.Meno ?? ''} ${data.Priezvisko ?? ''}`)
       return tokens.every(token => fullName.includes(token))
     })
-  }, [statusFilteredZamestnanci, search])
+  }, [pendingFilteredZamestnanci, search])
 
   const searchCountLabel = useMemo(() => {
     if (!search.trim()) return ''
-    return `${filteredZamestnanci.length} z ${statusFilteredZamestnanci.length}`
-  }, [statusFilteredZamestnanci.length, filteredZamestnanci.length, search])
+    return `${filteredZamestnanci.length} z ${pendingFilteredZamestnanci.length}`
+  }, [pendingFilteredZamestnanci.length, filteredZamestnanci.length, search])
+
+  const statusFilterOptions = useMemo(
+    () => [
+      { label: `Aktívni (${activeCount})`, value: 'active' as EmployeeFilter },
+      { label: `Archivovaní (${archivedCount})`, value: 'archived' as EmployeeFilter },
+      { label: `Všetci (${zamestnanci.length})`, value: 'all' as EmployeeFilter }
+    ],
+    [activeCount, archivedCount, zamestnanci.length]
+  )
+
+  const pendingChipClassName = [
+    'pending-filter-chip',
+    pendingEmployeesCount > 0 ? 'pending-filter-chip--has-pending' : '',
+    onlyPending ? 'pending-filter-chip--active' : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
 
   const onSort = useCallback(
     (event: { sortField: string; sortOrder: 1 | -1 }) => {
@@ -179,6 +301,18 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
     [zamestnanci, setCtxEmployee]
   )
 
+  const openEmployeeVouchers = useCallback(
+    (id: number | string, view: 'Doklady' | 'SportDoklady') => {
+      const zamId = Number(id)
+      setCurrentEmployee(zamId)
+      if (Number.isInteger(zamId)) {
+        setSelectedRok(`employee:${zamId}`, selectedRok)
+      }
+      onSwitch(view, zamId)
+    },
+    [setCurrentEmployee, setSelectedRok, selectedRok, onSwitch]
+  )
+
   const archive = useCallback(
     (id: number | string) => {
       const zamId = Number(id)
@@ -199,7 +333,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         accept: async () => {
           try {
             await invoke('archive_zamestnanec', { id: zamId })
-            await loadZamestnanci()
+            await refreshAll()
             toastService.add({ severity: 'success', summary: 'OK', detail: 'Zamestnanec bol archivovaný', life: 2500 })
           } catch (error) {
             toastService.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri archivácii: ' + error, life: 4000 })
@@ -207,7 +341,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         }
       })
     },
-    [zamestnanci, loadZamestnanci]
+    [zamestnanci, refreshAll]
   )
 
   const restore = useCallback(
@@ -222,7 +356,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
       setRestoringId(zamId)
       try {
         await invoke('restore_zamestnanec', { id: zamId })
-        await loadZamestnanci()
+        await refreshAll()
         toastService.add({ severity: 'success', summary: 'OK', detail: 'Zamestnanec bol obnovený', life: 2500 })
       } catch (error) {
         toastService.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri obnove: ' + error, life: 4000 })
@@ -232,7 +366,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         }
       }
     },
-    [loadZamestnanci, restoringId]
+    [refreshAll, restoringId]
   )
 
   const remove = useCallback(
@@ -255,7 +389,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         accept: async () => {
           try {
             await invoke('remove_zamestnanec', { id: zamId })
-            await loadZamestnanci()
+            await refreshAll()
             toastService.add({ severity: 'success', summary: 'OK', detail: 'Zamestnanec bol odstránený', life: 2500 })
           } catch (error) {
             toastService.add({ severity: 'error', summary: 'Chyba', detail: 'Chyba pri odstraňovaní: ' + error, life: 4000 })
@@ -263,7 +397,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         }
       })
     },
-    [zamestnanci, loadZamestnanci]
+    [zamestnanci, refreshAll]
   )
 
   const exportBackup = useCallback(async () => {
@@ -310,7 +444,11 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
           try {
             await invoke('restore_backup')
             resetSessionState()
-            await loadZamestnanci()
+            setSelectedRokState(currentYear)
+            setOnlyPending(false)
+            setSearch('')
+            setEmployeeFilter('active')
+            await refreshAll(currentYear)
             toastService.add({
               severity: 'success',
               summary: 'OK',
@@ -343,7 +481,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         setBackupBusy(false)
       }
     }
-  }, [backupBusy, loadZamestnanci, resetSessionState])
+  }, [backupBusy, currentYear, refreshAll, resetSessionState])
 
   const backupMenuItems = useMemo<DropdownMenuOption[]>(
     () => [
@@ -371,10 +509,9 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
 
   const handleRowClick = useCallback(
     (row: Zamestnanec) => {
-      setCurrentEmployee(row.ID)
-      onSwitch('Doklady', row.ID)
+      openEmployeeVouchers(row.ID, 'Doklady')
     },
-    [setCurrentEmployee, onSwitch]
+    [openEmployeeVouchers]
   )
 
   const tableColumns = useMemo<TableColumn<Zamestnanec>[]>(
@@ -396,7 +533,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
       },
       {
         key: 'cerpanie',
-        label: `Čerpanie (${currentYear})`,
+        label: `Čerpanie (${selectedRok})`,
         sortable: true,
         sortValue: row => (row.RekrePreplateneRok ?? 0) + (row.SportPreplateneRok ?? 0),
         minWidth: '210px',
@@ -409,7 +546,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '12px' }}>
               <span
                 className="table-num"
-                title={`Rekreačné ${currentYear}: vyčerpané ${formatDecimal(rekreUsed)} € (zostáva ${formatDecimal(rekreRem)} €)`}
+                title={`Rekreačné ${selectedRok}: vyčerpané ${formatDecimal(rekreUsed)} € (zostáva ${formatDecimal(rekreRem)} €)`}
               >
                 <span style={{ color: 'var(--ui-text-muted)' }}>Rekr.: </span>
                 <strong>{formatDecimal(rekreUsed)} €</strong>
@@ -417,7 +554,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
               </span>
               <span
                 className="table-num"
-                title={`Športové ${currentYear}: vyčerpané ${formatDecimal(sportUsed)} € (zostáva ${formatDecimal(sportRem)} €)`}
+                title={`Športové ${selectedRok}: vyčerpané ${formatDecimal(sportUsed)} € (zostáva ${formatDecimal(sportRem)} €)`}
               >
                 <span style={{ color: 'var(--ui-text-muted)' }}>Šport: </span>
                 <strong>{formatDecimal(sportUsed)} €</strong>
@@ -428,21 +565,20 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         }
       },
       {
-        key: 'DokladyCount',
-        label: 'Doklady',
+        key: 'DokladyCountRok',
+        label: `Doklady (${selectedRok})`,
         sortable: true,
+        sortValue: row => Number(row.DokladyCountRok ?? 0),
         align: 'right',
-        minWidth: '120px',
+        minWidth: '140px',
         render: data => {
-          const docCount = Number(data.DokladyCount ?? 0)
+          const yearDocCount = Number(data.DokladyCountRok ?? 0)
           const pendingCount = Number(data.CakajuceCount ?? 0)
           return (
-            <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px' }}>
-              <span className="table-num">{docCount}</span>
-              {pendingCount > 0 && (
-                <UiTag value={`${pendingCount} čak.`} severity="warn" />
-              )}
-            </div>
+            <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px' }}>
+              <span className="table-num">{yearDocCount}</span>
+              {pendingCount > 0 && <UiTag value={`${pendingCount} čak.`} severity="warn" />}
+            </span>
           )
         }
       },
@@ -466,8 +602,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
                   aria-label="Rekreačné doklady"
                   onClick={e => {
                     e.stopPropagation()
-                    setCurrentEmployee(data.ID)
-                    onSwitch('Doklady', data.ID)
+                    openEmployeeVouchers(data.ID, 'Doklady')
                   }}
                   icon={<FileTextIcon className="icon" />}
                 />
@@ -480,8 +615,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
                   aria-label="Športové doklady"
                   onClick={e => {
                     e.stopPropagation()
-                    setCurrentEmployee(data.ID)
-                    onSwitch('SportDoklady', data.ID)
+                    openEmployeeVouchers(data.ID, 'SportDoklady')
                   }}
                   icon={<DumbbellIcon className="icon" />}
                 />
@@ -568,22 +702,36 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         }
       }
     ],
-    [currentYear, employeeFilter, restoringId, setCurrentEmployee, onSwitch, restore, archive, remove]
+    [selectedRok, employeeFilter, restoringId, openEmployeeVouchers, setCurrentEmployee, onSwitch, restore, archive, remove]
   )
 
-  const emptyStateMessage = useMemo(() => {
+  const emptyStateNode = useMemo(() => {
     if (search.trim()) {
-      return `Pre výraz „${search.trim()}“ sa nenašli žiadni zamestnanci.`
+      return <div className="empty-state">{`Pre výraz „${search.trim()}“ sa nenašli žiadni zamestnanci.`}</div>
+    }
+    if (onlyPending) {
+      return (
+        <div className="empty-state" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+          <span>{`V roku ${selectedRok} nie sú žiadni zamestnanci s čakajúcimi dokladmi.`}</span>
+          <UiButton size="small" severity="secondary" outlined onClick={handleClearOnlyPending}>
+            Zobraziť všetkých
+          </UiButton>
+        </div>
+      )
     }
     if (employeeFilter === 'archived') {
-      return 'V archíve nie sú žiadni zamestnanci.'
+      return <div className="empty-state">V archíve nie sú žiadni zamestnanci.</div>
     }
     if (employeeFilter === 'active' && activeCount === 0 && archivedCount > 0) {
       const archivedWord = pluralizeSk(archivedCount, 'archivovaný zamestnanec', 'archivovaní zamestnanci', 'archivovaných zamestnancov')
-      return `V zozname aktívnych zamestnancov nie sú žiadne záznamy (${archivedCount} ${archivedWord} v archíve).`
+      return (
+        <div className="empty-state">
+          {`V zozname aktívnych zamestnancov nie sú žiadne záznamy (${archivedCount} ${archivedWord} v archíve).`}
+        </div>
+      )
     }
-    return 'Zatiaľ nie sú evidovaní žiadni zamestnanci. Kliknite na „Pridať zamestnanca“.'
-  }, [search, employeeFilter, activeCount, archivedCount])
+    return <div className="empty-state">Zatiaľ nie sú evidovaní žiadni zamestnanci. Kliknite na „Pridať zamestnanca“.</div>
+  }, [search, onlyPending, selectedRok, handleClearOnlyPending, employeeFilter, activeCount, archivedCount])
 
   return (
     <div className="page">
@@ -634,45 +782,37 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
       </header>
 
       <main className="page-main">
-        <div className="list-toolbar">
+        <div className="zamestnanci-heading-row">
           <div className="title-group">
             <h1 className="page-title">Zamestnanci</h1>
-            <div className="filter-tabs" role="group" aria-label="Filter zamestnancov">
-              <UiButton
-                size="small"
-                severity={employeeFilter === 'active' ? 'primary' : 'secondary'}
-                outlined={employeeFilter !== 'active'}
-                onClick={() => handleFilterChange('active')}
-              >
-                {`Aktívni (${activeCount})`}
-              </UiButton>
-              <UiButton
-                size="small"
-                severity={employeeFilter === 'archived' ? 'primary' : 'secondary'}
-                outlined={employeeFilter !== 'archived'}
-                onClick={() => handleFilterChange('archived')}
-              >
-                {`Archivovaní (${archivedCount})`}
-              </UiButton>
-              <UiButton
-                size="small"
-                severity={employeeFilter === 'all' ? 'primary' : 'secondary'}
-                outlined={employeeFilter !== 'all'}
-                onClick={() => handleFilterChange('all')}
-              >
-                {`Všetci (${zamestnanci.length})`}
-              </UiButton>
-            </div>
             {searchCountLabel && <span className="count-badge">{searchCountLabel}</span>}
           </div>
 
+          <div className="zamestnanci-year-filter">
+            <label className="filter-label" htmlFor="zamestnanci-rok-filter">
+              Rok:
+            </label>
+            <div className="zamestnanci-year-select">
+              <UiSelect
+                inputId="zamestnanci-rok-filter"
+                value={selectedRok}
+                onValueChange={val => handleRokChange(Number(val))}
+                options={roky}
+                optionLabel="Rok"
+                optionValue="Rok"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="zamestnanci-filter-bar">
           <div className="search-wrap">
             <div className="search-field">
               <SearchIcon className="search-icon" aria-hidden="true" />
               <UiInput
                 value={search}
                 onValueChange={handleSearchChange}
-                placeholder="Vyhľadať podľa mena alebo priezviska"
+                placeholder="Hľadať zamestnanca..."
                 aria-label="Vyhľadať zamestnanca"
                 className="search-input"
               />
@@ -691,6 +831,36 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
               </UiTooltip>
             )}
           </div>
+
+          <div className="zamestnanci-status-select">
+            <UiSelect
+              inputId="zamestnanci-status-filter"
+              aria-label="Filter zamestnancov"
+              value={employeeFilter}
+              onValueChange={val => handleFilterChange(val as EmployeeFilter)}
+              options={statusFilterOptions}
+              optionLabel="label"
+              optionValue="value"
+            />
+          </div>
+
+          <UiButton
+            severity="secondary"
+            outlined={!onlyPending}
+            aria-pressed={onlyPending}
+            className={pendingChipClassName}
+            onClick={handleToggleOnlyPending}
+          >
+            {pendingEmployeesCount > 0 ? (
+              <>
+                <span className="pending-filter-dot" aria-hidden="true" />
+                <span>Len čakajúce</span>{' '}
+                <span className="pending-filter-count">{pendingEmployeesCount}</span>
+              </>
+            ) : (
+              'Len čakajúce'
+            )}
+          </UiButton>
         </div>
 
         <div className="table">
@@ -703,7 +873,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
             sortOrder={sortOrder}
             onSort={onSort}
             onRowClick={handleRowClick}
-            empty={<div className="empty-state">{emptyStateMessage}</div>}
+            empty={emptyStateNode}
           />
         </div>
       </main>
@@ -711,7 +881,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
       <EmployeeImportDialog
         open={importDialogOpen}
         onOpenChange={setImportDialogOpen}
-        onImported={loadZamestnanci}
+        onImported={() => refreshAll()}
       />
     </div>
   )

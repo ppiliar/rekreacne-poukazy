@@ -241,7 +241,7 @@ test('archive enforces read-only vouchers, preserves reports, supports monthly r
 
   // Hidden from active list, present in archived filter
   await expect(page.locator('main tbody tr', { hasText: 'Tester' })).toHaveCount(0)
-  await page.getByRole('button', { name: /Archivovaní/ }).click()
+  await selectOption(page, '#zamestnanci-status-filter', 'Archivovaní (1)')
   const archivedRow = page.locator('main tbody tr', { hasText: 'Tester' })
   await expect(archivedRow).toBeVisible()
 
@@ -307,8 +307,14 @@ test('shared year persists across Rekreačné ↔ Športové and backup/restore 
   await page.getByRole('button', { name: 'Športové' }).click()
   await expect(page.locator('#sport-rok-filter')).toContainText(String(prevYear))
 
-  // Return home, add a second employee, then restore backup -> second employee disappears
+  // Return home: prior-year voucher does not increment current-year Doklady column, yet Archive is still enforced
   await page.getByRole('button', { name: 'Späť' }).click()
+  const kovacRow = page.locator('main tbody tr', { hasText: 'Kováč' })
+  await expect(kovacRow.locator('td').nth(3)).toHaveText('0')
+  await expect(kovacRow.getByRole('button', { name: 'Archivovať zamestnanca' })).toBeVisible()
+  await expect(kovacRow.getByRole('button', { name: 'Odstrániť zamestnanca' })).toHaveCount(0)
+
+  // Add a second employee, then restore backup -> second employee disappears
   await addEmployee(page, 'Nový', 'PoZalohe')
   await expect(page.locator('main tbody tr', { hasText: 'PoZalohe' })).toBeVisible()
 
@@ -359,4 +365,63 @@ test('mass employee import modal downloads template, previews duplicates/sheets,
   await expect(page.locator('.ui-toast-desc', { hasText: 'Importovaných: 2 zamestnanci' })).toBeVisible()
   await expect(page.locator('main tbody tr', { hasText: 'Kováčová' })).toBeVisible()
   await expect(page.locator('main tbody tr', { hasText: 'Horváth' })).toBeVisible()
+})
+
+test('Employees year selector, year propagation to Doklady, and Čakajúce filter toggle work end-to-end', async ({ page }) => {
+  const currentYear = new Date().getFullYear()
+  const prevYear = currentYear - 1
+
+  await page.goto('/')
+  await addEmployee(page, 'Ján', 'Čakajúci')
+  await addEmployee(page, 'Peter', 'BezDokladov')
+
+  // Add a pending (Čakajúce) voucher in prevYear for Čakajúci
+  const targetRow = page.locator('main tbody tr', { hasText: 'Čakajúci' })
+  await targetRow.getByRole('button', { name: 'Rekreačné doklady' }).click()
+  await page.getByRole('button', { name: 'Pridať doklad' }).click()
+  await page.locator('#rok-input').fill(String(prevYear))
+  await page.locator('#suma-input').fill('120')
+  await page.locator('#datum-input').fill(`15.06.${prevYear}`)
+  await page.locator('#poznamka').fill('Čakajúci minuloročný')
+  await selectOption(page, '#schvalene', 'Čakajúce')
+  await page.getByRole('button', { name: 'Pridať' }).click()
+  await expect(page.locator('main').getByText('Čakajúci minuloročný')).toBeVisible()
+
+  // Return to Employees: current-year column shows 0 (no celkom sub-label, no prior-year banner)
+  await page.getByRole('button', { name: 'Späť' }).click()
+  await expect(page.locator('main .pending-years-banner')).toHaveCount(0)
+  const cakajuciRow = page.locator('main tbody tr', { hasText: 'Čakajúci' })
+  await expect(cakajuciRow.locator('td').nth(3)).toHaveText('0')
+
+  // Switch toolbar year selector to prevYear -> shows 1 + 1 čak., and Len čakajúce filters rows
+  await selectOption(page, '#zamestnanci-rok-filter', String(prevYear))
+  await expect(page.locator('#zamestnanci-rok-filter')).toContainText(String(prevYear))
+  await expect(cakajuciRow.locator('td').nth(3)).toContainText('1')
+  await expect(cakajuciRow.locator('td').nth(3)).toContainText('1 čak.')
+
+  const pendingToggle = page.getByRole('button', { name: 'Len čakajúce 1' })
+  await pendingToggle.click()
+  await expect(pendingToggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('main tbody tr', { hasText: 'Čakajúci' })).toBeVisible()
+  await expect(page.locator('main tbody tr', { hasText: 'BezDokladov' })).toHaveCount(0)
+
+  // Clicking employee row propagates prevYear directly into Doklady view
+  await page.locator('main tbody tr', { hasText: 'Čakajúci' }).click()
+  await expect(page.locator('#rok-filter')).toContainText(String(prevYear))
+  await expect(page.locator('main').getByText('Čakajúci minuloročný')).toBeVisible()
+
+  // Returning to Employees preserves prevYear and active Len čakajúce filter; toggling off restores BezDokladov
+  await page.getByRole('button', { name: 'Späť' }).click()
+  await expect(page.locator('#zamestnanci-rok-filter')).toContainText(String(prevYear))
+  await page.getByRole('button', { name: 'Len čakajúce 1' }).click()
+  await expect(page.locator('main tbody tr', { hasText: 'BezDokladov' })).toBeVisible()
+
+  // Switching back to currentYear shows calm "Len čakajúce" (0 pending) and empty state with Zobraziť všetkých reset
+  await selectOption(page, '#zamestnanci-rok-filter', String(currentYear))
+  await page.getByRole('button', { name: 'Len čakajúce', exact: true }).click()
+  await expect(
+    page.locator('main').getByText(`V roku ${currentYear} nie sú žiadni zamestnanci s čakajúcimi dokladmi.`)
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Zobraziť všetkých' }).click()
+  await expect(page.locator('main tbody tr', { hasText: 'Čakajúci' })).toBeVisible()
 })

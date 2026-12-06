@@ -107,6 +107,8 @@ pub struct Zamestnanec {
     pub archivovany: i32,
     #[serde(rename = "DokladyCount")]
     pub doklady_count: i64,
+    #[serde(rename = "DokladyCountRok")]
+    pub doklady_count_rok: i64,
     #[serde(rename = "RekrePreplateneRok")]
     pub rekre_preplatene_rok: f64,
     #[serde(rename = "SportPreplateneRok")]
@@ -1557,17 +1559,18 @@ impl Database {
     }
 
     fn map_zamestnanec_row(row: &rusqlite::Row<'_>) -> SqliteResult<Zamestnanec> {
-        let rekre_cents: i64 = row.get(5)?;
-        let sport_cents: i64 = row.get(6)?;
+        let rekre_cents: i64 = row.get(6)?;
+        let sport_cents: i64 = row.get(7)?;
         Ok(Zamestnanec {
             id: row.get(0)?,
             meno: row.get(1)?,
             priezvisko: row.get(2)?,
             archivovany: row.get(3)?,
             doklady_count: row.get(4)?,
+            doklady_count_rok: row.get(5)?,
             rekre_preplatene_rok: Self::cents_to_euros(rekre_cents),
             sport_preplatene_rok: Self::cents_to_euros(sport_cents),
-            cakajuce_count: row.get(7)?,
+            cakajuce_count: row.get(8)?,
         })
     }
 
@@ -1578,12 +1581,14 @@ impl Database {
             "SELECT z.ID, z.Meno, z.Priezvisko, z.Archivovany,
                     (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID) +
                     (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID) AS DokladyCount,
+                    (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID AND d.Rok = ?1) +
+                    (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID AND s.Rok = ?1) AS DokladyCountRok,
                     (SELECT COALESCE(SUM(CAST(ROUND(COALESCE(d.Preplatene, 0) * 100.0) AS INTEGER)), 0)
                      FROM Doklady d WHERE d.ZAM_ID = z.ID AND d.Rok = ?1 AND d.Schvalene = 'Schválené') AS RekreCents,
                     (SELECT COALESCE(SUM(CAST(ROUND(COALESCE(s.Preplatene, 0) * 100.0) AS INTEGER)), 0)
                      FROM SportDoklady s WHERE s.ZAM_ID = z.ID AND s.Rok = ?1 AND s.Schvalene = 'Schválené') AS SportCents,
-                    (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID AND d.Schvalene = 'Čakajúce') +
-                    (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID AND s.Schvalene = 'Čakajúce') AS CakajuceCount
+                    (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID AND d.Rok = ?1 AND d.Schvalene = 'Čakajúce') +
+                    (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID AND s.Rok = ?1 AND s.Schvalene = 'Čakajúce') AS CakajuceCount
              FROM Zamestnanci z WHERE z.ID=?2",
             rusqlite::params![target_rok, id],
             Self::map_zamestnanec_row,
@@ -1601,12 +1606,14 @@ impl Database {
             "SELECT z.ID, z.Meno, z.Priezvisko, z.Archivovany,
                     (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID) +
                     (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID) AS DokladyCount,
+                    (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID AND d.Rok = ?1) +
+                    (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID AND s.Rok = ?1) AS DokladyCountRok,
                     (SELECT COALESCE(SUM(CAST(ROUND(COALESCE(d.Preplatene, 0) * 100.0) AS INTEGER)), 0)
                      FROM Doklady d WHERE d.ZAM_ID = z.ID AND d.Rok = ?1 AND d.Schvalene = 'Schválené') AS RekreCents,
                     (SELECT COALESCE(SUM(CAST(ROUND(COALESCE(s.Preplatene, 0) * 100.0) AS INTEGER)), 0)
                      FROM SportDoklady s WHERE s.ZAM_ID = z.ID AND s.Rok = ?1 AND s.Schvalene = 'Schválené') AS SportCents,
-                    (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID AND d.Schvalene = 'Čakajúce') +
-                    (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID AND s.Schvalene = 'Čakajúce') AS CakajuceCount
+                    (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID AND d.Rok = ?1 AND d.Schvalene = 'Čakajúce') +
+                    (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID AND s.Rok = ?1 AND s.Schvalene = 'Čakajúce') AS CakajuceCount
              FROM Zamestnanci z",
         )?;
 

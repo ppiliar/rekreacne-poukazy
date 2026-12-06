@@ -38,6 +38,8 @@ function createDefaultUiState(): UiState {
   return {
     zamestnanciSearch: '',
     zamestnanciFilter: 'active',
+    zamestnanciRok: new Date().getFullYear(),
+    zamestnanciOnlyPending: false,
     zamestnanciSortField: 'Priezvisko',
     zamestnanciSortOrder: 1,
     selectedRokByScope: {},
@@ -116,6 +118,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const nextReportsFilter = createDefaultReportsFilter()
     uiStateRef.current.currentEmployee = null
     uiStateRef.current.selectedRokByScope = {}
+    uiStateRef.current.zamestnanciRok = new Date().getFullYear()
+    uiStateRef.current.zamestnanciOnlyPending = false
     uiStateRef.current.reportsFilter = nextReportsFilter
     setReportsFilterState(nextReportsFilter)
   }, [])

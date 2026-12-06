@@ -867,6 +867,10 @@ fn zamestnanci_summary_fields_and_sport_child_profiles() {
         .unwrap();
     db.add_doklad(100.0, "2024-05-01", "Schválené", "", 2024, zam_id)
         .unwrap();
+    // Prior-year pending voucher must count toward all-time DokladyCount and 2024 CakajuceCount,
+    // but NOT toward 2025 DokladyCountRok or 2025 CakajuceCount.
+    db.add_doklad(80.0, "", "Čakajúce", "", 2024, zam_id)
+        .unwrap();
 
     // Older profile for child Adam (clenstvo 0)
     db.add_sport_doklad(
@@ -942,15 +946,23 @@ fn zamestnanci_summary_fields_and_sport_child_profiles() {
     .unwrap();
 
     let summary_2025 = &db.get_zamestnanci(Some(2025)).unwrap()[0];
-    assert_eq!(summary_2025.doklady_count, 7);
+    assert_eq!(summary_2025.doklady_count, 8);
+    assert_eq!(summary_2025.doklady_count_rok, 6);
     assert!(approx_eq(summary_2025.rekre_preplatene_rok, 55.0));
     assert!(approx_eq(summary_2025.sport_preplatene_rok, 165.0));
     assert_eq!(summary_2025.cakajuce_count, 3);
 
     let summary_2024 = &db.get_zamestnanci(Some(2024)).unwrap()[0];
+    assert_eq!(summary_2024.doklady_count, 8);
+    assert_eq!(summary_2024.doklady_count_rok, 2);
     assert!(approx_eq(summary_2024.rekre_preplatene_rok, 55.0));
     assert!(approx_eq(summary_2024.sport_preplatene_rok, 0.0));
-    assert_eq!(summary_2024.cakajuce_count, 3);
+    assert_eq!(summary_2024.cakajuce_count, 1);
+
+    let summary_2026 = &db.get_zamestnanci(Some(2026)).unwrap()[0];
+    assert_eq!(summary_2026.doklady_count, 8);
+    assert_eq!(summary_2026.doklady_count_rok, 0);
+    assert_eq!(summary_2026.cakajuce_count, 0);
 
     let profiles = db.get_sport_child_profiles(zam_id).unwrap();
     assert_eq!(profiles.len(), 2);

@@ -12,6 +12,7 @@ export interface Zamestnanec {
   Priezvisko: string
   Archivovany: number
   DokladyCount: number
+  DokladyCountRok?: number
   RekrePreplateneRok?: number
   SportPreplateneRok?: number
   CakajuceCount?: number
@@ -120,6 +121,8 @@ export type EmployeeFilter = 'active' | 'archived' | 'all'
 export interface UiState {
   zamestnanciSearch: string
   zamestnanciFilter: EmployeeFilter
+  zamestnanciRok: number
+  zamestnanciOnlyPending: boolean
   zamestnanciSortField: string
   zamestnanciSortOrder: 1 | -1
   selectedRokByScope: Record<string, number>
