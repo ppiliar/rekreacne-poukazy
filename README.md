@@ -4,19 +4,19 @@ Tauri v2 desktopová aplikácia na evidenciu rekreačných a športových poukaz
 
 ## Technológie
 
-- **Frontend:** Vue 3 + TypeScript + PrimeVue (Aura theme)
+- **Frontend:** React 19 + TypeScript + Radix UI
 - **Backend:** Rust + Tauri v2
 - **Databáza:** SQLite (lokálna databáza)
-- **Testovanie & kvalita:** Vitest + Playwright + Oxlint + vue-tsc
+- **Testovanie & kvalita:** Vitest + Playwright + Oxlint + TypeScript (`tsc --noEmit`) + Cargo test & Clippy
 
 ## Funkcie
 
-- Evidencia zamestnancov
-- Správa rekreačných dokladov (zájazdov)
-- Správa športových dokladov (pre deti)
-- Sledovanie limitov preplatenia (275 €)
-- Reporty (ročné/mesačné, podľa typu dokladu)
-- Tlač výpisov
+- Evidencia zamestnancov (vrátane podpory kratšieho úväzku a hromadného importu z Excelu/CSV)
+- Správa rekreačných dokladov (§ 152a ZP) a príspevkov na športovú činnosť dieťaťa (§ 152b ZP)
+- Automatický výpočet 55 % preplatenia a sledovanie ročných limitov (275 € / pomerne krátený limit pri kratšom úväzku)
+- Prehľad čerpania podľa roka, rýchle schvaľovanie a filtrovanie čakajúcich dokladov
+- Ročné a mesačné reporty s tlačou a exportom do Excelu (`.xlsx`)
+- Automatické a manuálne zálohovanie a obnova databázy
 - Tmavý/svetlý režim
 
 ## Screenshots
@@ -30,7 +30,7 @@ Tauri v2 desktopová aplikácia na evidenciu rekreačných a športových poukaz
 
 - [Bun](https://bun.sh/) alebo Node.js
 - [Rust](https://rustup.rs/)
-- Tauri CLI: `cargo install tauri-cli`
+- Tauri CLI je súčasťou `devDependencies` (`@tauri-apps/cli`)
 
 ### Spustenie (development)
 
@@ -42,10 +42,12 @@ bun run tauri:dev
 ### Testy a kontrola kódu
 
 ```bash
-bun run lint           # Oxlint kontrola
-bun run typecheck      # vue-tsc kontrola
-bun run test:unit      # Vitest unit testy
-bun run test:e2e       # Playwright E2E testy
+bun run lint                                           # Oxlint kontrola
+bun run typecheck                                      # TypeScript kontrola (tsc --noEmit)
+bun run test:unit                                      # Vitest unit testy
+bun run test:e2e                                       # Playwright E2E testy
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
 ```
 
 ## Build (Windows release)
@@ -71,31 +73,21 @@ Sú dostupné 2 buildy:
 
 Portable build vždy používa databázu `rekredb.db` vedľa spustiteľného súboru a automatické zálohy ukladá do priečinka `backups/` hneď vedľa nej (takže pri prenesení priečinka alebo USB kľúča zostávajú zálohy spolu s aplikáciou).
 
-### Zálohovanie a obnova databázy
+Informácie o verzovaní a vydávaní nových verzií nájdete v [RELEASING.md](RELEASING.md).
 
-Aplikácia chráni dáta troma nezávislými vrstvami zálohovania do podpriečinka `backups/` vedľa súboru `rekredb.db`:
+## Denníky podpory (ladenie vydaných verzií)
 
-1. **Denné automatické zálohy:** pri prvom spustení v daný deň (ak databáza obsahuje dáta) sa vytvorí konzistentná záloha `backups/rekredb-auto-YYYY-MM-DD.db` (uchováva sa posledných 5 denných záloh).
-2. **Automatické zálohy pred migráciou:** pred aktualizáciou schémy databázy na novšiu verziu sa vytvorí záloha `backups/rekredb-pre-v*-from-v*-*.db` (uchovávajú sa posledné 3 zálohy).
-3. **Manuálny export a obnova:** v hlavnom prehľade zamestnancov cez menu **Záloha** je možné:
-   - **Exportovať zálohu** do ľubovoľného umiestnenia (napr. na externý disk alebo sieťový priečinok) pomocou `VACUUM INTO`,
-   - **Obnoviť zo zálohy** po overení integrity SQLite súboru a prítomnosti tabuliek (`Zamestnanci`, `Doklady`, `SportDoklady`). Pred prepísaním aktuálnej databázy sa automaticky vytvorí bezpečnostná záloha `backups/rekredb-pre-restore-*.db` (uchovávajú sa posledné 3 zálohy).
+Vydané (release) verzie aplikácie zapisujú rotované denníky podpory.
 
-See [RELEASING.md](RELEASING.md) for version bumping and publishing releases.
+- **Windows (inštalovaná verzia):** `%LOCALAPPDATA%\app.rekreacne-poukazy\logs\support*.log`
+- **Portable verzia:** súbory `support*.log` sa ukladajú priamo vedľa portable `.exe`.
 
-## Support logs (release debugging)
+Pri riešení problému na počítači používateľa:
 
-The app writes rotating support logs in release builds.
+1. Požiadajte používateľa, aby problém zopakoval.
+2. Pozbierajte súbory z priečinka `logs` aplikácie (`support.log` a staršie rotované súbory).
+3. Uveďte aj verziu aplikácie a informáciu, či ide o inštalovanú alebo portable verziu.
 
-- **Windows (installed build):** `%LOCALAPPDATA%\\app.rekreacne-poukazy\\logs\\support*.log`
-- **Portable build:** `support*.log` is written next to the portable `.exe`.
-
-For troubleshooting from a user machine:
-
-1. Ask the user to reproduce the issue.
-2. Collect files from the app `logs` folder (`support.log` and rotated files).
-3. Also include app version and whether they use installer or portable build.
-
-## License
+## Licencia
 
 [MIT](LICENSE)
