@@ -1771,3 +1771,85 @@ fn migration_v3_to_v4_backfills_uvazok_100_and_v3_backup_restores_cleanly() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+
+#[test]
+fn restore_backup_supports_legacy_electron_v0_database_without_sport_table() {
+    let temp_dir = create_temp_test_dir("restore-v0-electron");
+    let v0_backup_path = temp_dir.join("electron-v0-rekredb.db");
+
+    {
+        let conn = Connection::open(&v0_backup_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE Zamestnanci (
+                Meno TEXT NOT NULL,
+                Priezvisko TEXT NOT NULL,
+                ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE
+            );
+            CREATE TABLE Doklady (
+                Suma NUMERIC NOT NULL,
+                Preplatene NUMERIC,
+                Datum TEXT,
+                Schvalene TEXT,
+                Poznamka TEXT,
+                Rok INTEGER NOT NULL,
+                ZAM_ID INTEGER NOT NULL,
+                ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
+                FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE CASCADE
+            );
+            PRAGMA user_version = 0;
+            INSERT INTO Zamestnanci (ID, Meno, Priezvisko) VALUES (1, 'Mária', 'Kováčová');
+            INSERT INTO Doklady (Suma, Preplatene, Datum, Schvalene, Poznamka, Rok, ZAM_ID)
+            VALUES (200.0, 110.0, '2024-07-10', 'Schválené', 'Tatry', 2024, 1);",
+        )
+        .unwrap();
+    }
+
+    let active_path = temp_dir.join("active-v4.db");
+    {
+        let active_db = Database::new(active_path).unwrap();
+        active_db
+            .add_zamestnanec("Dočasný", "Záznam", Some(50.0))
+            .unwrap();
+
+        active_db.restore_backup(&v0_backup_path).unwrap();
+        assert_eq!(active_db.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
+
+        let zams = active_db.get_zamestnanci(Some(2024)).unwrap();
+        assert_eq!(zams.len(), 1);
+        assert_eq!(zams[0].meno, "Mária");
+        assert_eq!(zams[0].priezvisko, "Kováčová");
+        assert_eq!(zams[0].archivovany, 0);
+        assert!(approx_eq(zams[0].uvazok_percent, 100.0));
+        assert_eq!(zams[0].doklady_count, 1);
+
+        let docs = active_db.get_doklady(1, 2024).unwrap();
+        assert_eq!(docs.len(), 1);
+        assert!(approx_eq(docs[0].preplatene, 110.0));
+
+        // Migrated DB supports SportDoklady immediately after restore
+        active_db
+            .add_sport_doklad(
+                100.0,
+                "2025-05-01",
+                "Schválené",
+                "Futbal",
+                2025,
+                1,
+                "Jakub",
+                "Kováč",
+                "2014-03-15",
+                "ŠK",
+                "2025-01-01",
+                "2025-06-30",
+                1,
+                1,
+            )
+            .unwrap();
+        let sport_docs = active_db.get_sport_doklady(1, 2025).unwrap();
+        assert_eq!(sport_docs.len(), 1);
+        assert!(approx_eq(sport_docs[0].preplatene, 55.0));
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

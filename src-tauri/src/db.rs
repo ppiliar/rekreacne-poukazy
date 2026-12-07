@@ -633,28 +633,37 @@ impl Database {
                 "ZAM_ID",
             ],
         )?;
-        Self::validate_table_columns(
-            &source_conn,
-            "SportDoklady",
-            &[
-                "ID",
-                "Suma",
-                "Preplatene",
-                "Datum",
-                "Schvalene",
-                "Poznamka",
-                "Rok",
-                "ZAM_ID",
-                "DietaMeno",
-                "DietaPriezvisko",
-                "DietaDatumNarodenia",
-                "OrganizaciaNazov",
-                "ObdobieOd",
-                "ObdobieDo",
-                "Clenstvo6M",
-                "TrvalyPobytSR",
-            ],
-        )?;
+        let has_sport_table: bool = source_conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'SportDoklady')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if source_version >= 1 || has_sport_table {
+            Self::validate_table_columns(
+                &source_conn,
+                "SportDoklady",
+                &[
+                    "ID",
+                    "Suma",
+                    "Preplatene",
+                    "Datum",
+                    "Schvalene",
+                    "Poznamka",
+                    "Rok",
+                    "ZAM_ID",
+                    "DietaMeno",
+                    "DietaPriezvisko",
+                    "DietaDatumNarodenia",
+                    "OrganizaciaNazov",
+                    "ObdobieOd",
+                    "ObdobieDo",
+                    "Clenstvo6M",
+                    "TrvalyPobytSR",
+                ],
+            )?;
+        }
         Self::check_foreign_keys(&source_conn)?;
 
         let mut stage_conn = Connection::open(stage_path)?;
