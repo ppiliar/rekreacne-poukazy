@@ -1433,6 +1433,10 @@ b {
 }
 
 @media print {
+  @page {
+    margin: 0;
+  }
+
   html,
   body {
     background: #ffffff !important;
@@ -1464,7 +1468,7 @@ b {
 
   .print-only {
     display: block;
-    padding: 0;
+    padding: 12mm 14mm;
     color: #000;
     background: #fff;
     overflow: visible !important;
@@ -1503,6 +1507,14 @@ b {
     border: 1px solid #000;
     padding: 2.5mm 2.5mm;
     vertical-align: top;
+  }
+
+  .print-table thead {
+    display: table-header-group;
+  }
+
+  .print-table tr {
+    break-inside: avoid;
   }
 
   .print-table thead th {
