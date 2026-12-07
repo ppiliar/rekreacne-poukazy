@@ -13,6 +13,7 @@ import { UiCheckbox } from './ui/UiCheckbox'
 import { UiSelect } from './ui/UiSelect'
 import { UiTag } from './ui/UiTag'
 import { UiTooltip } from './ui/UiTooltip'
+import { formatUvazokPercent } from '../utils/money'
 import { pluralizeSk } from '../utils/text'
 import { toastService } from '../utils/toast'
 import type {
@@ -28,6 +29,7 @@ export interface EmployeeImportDialogProps {
 }
 
 type PreviewRowFilter = 'all' | 'valid' | 'skipped'
+const NO_UVAZOK_SENTINEL = '__none__'
 
 function statusMeta(status: ImportRowStatus): {
   label: string
@@ -62,6 +64,7 @@ export function EmployeeImportDialog({
   const [selectedSheet, setSelectedSheet] = useState('')
   const [menoCol, setMenoCol] = useState(0)
   const [priezviskoCol, setPriezviskoCol] = useState(1)
+  const [uvazokCol, setUvazokCol] = useState<number | null>(null)
   const [hasHeaderRow, setHasHeaderRow] = useState(true)
   const [rowFilter, setRowFilter] = useState<PreviewRowFilter>('all')
   const [picking, setPicking] = useState(false)
@@ -86,6 +89,7 @@ export function EmployeeImportDialog({
     setSelectedSheet('')
     setMenoCol(0)
     setPriezviskoCol(1)
+    setUvazokCol(null)
     setHasHeaderRow(true)
     setRowFilter('all')
     setPreviewLoading(false)
@@ -107,11 +111,18 @@ export function EmployeeImportDialog({
     const defaultPriezvisko = headerCount > 1 ? (nextMeno === 0 ? 1 : 0) : 0
     const nextPriezvisko =
       data.detectedPriezviskoCol !== null ? clampCol(data.detectedPriezviskoCol, headerCount) : defaultPriezvisko
+    const rawUvazok =
+      data.detectedUvazokCol !== null && data.detectedUvazokCol !== undefined
+        ? clampCol(data.detectedUvazokCol, headerCount)
+        : null
+    const nextUvazok =
+      rawUvazok !== null && rawUvazok !== nextMeno && rawUvazok !== nextPriezvisko ? rawUvazok : null
 
     setPreview(data)
     setSelectedSheet(data.selectedSheet)
     setMenoCol(nextMeno)
     setPriezviskoCol(nextPriezvisko)
+    setUvazokCol(nextUvazok)
     setHasHeaderRow(data.hasHeaderRow)
     setRowFilter('all')
     setError(null)
@@ -173,6 +184,7 @@ export function EmployeeImportDialog({
     nextSheet: string,
     nextMenoCol: number,
     nextPriezviskoCol: number,
+    nextUvazokCol: number | null,
     nextHasHeaderRow: boolean,
     sheetChanged: boolean
   ) => {
@@ -184,6 +196,7 @@ export function EmployeeImportDialog({
         sheetName: nextSheet || null,
         menoCol: nextMenoCol,
         priezviskoCol: nextPriezviskoCol,
+        uvazokCol: nextUvazokCol,
         hasHeaderRow: nextHasHeaderRow
       })
       if (!mountedRef.current || requestId !== previewRequestIdRef.current) return
@@ -191,6 +204,8 @@ export function EmployeeImportDialog({
       let finalPreview = updated
       let finalMeno = clampCol(nextMenoCol, updated.headers.length)
       let finalPriezvisko = clampCol(nextPriezviskoCol, updated.headers.length)
+      let finalUvazok: number | null =
+        nextUvazokCol !== null && nextUvazokCol < updated.headers.length ? nextUvazokCol : null
 
       if (sheetChanged) {
         const headerCount = updated.headers.length
@@ -206,14 +221,29 @@ export function EmployeeImportDialog({
         if (headerCount > 1 && resolvedPriezvisko === resolvedMeno) {
           resolvedPriezvisko = fallbackPriezvisko
         }
+        const detectedUvazok =
+          updated.detectedUvazokCol !== null && updated.detectedUvazokCol !== undefined
+            ? clampCol(updated.detectedUvazokCol, headerCount)
+            : null
+        const resolvedUvazok =
+          detectedUvazok !== null && detectedUvazok !== resolvedMeno && detectedUvazok !== resolvedPriezvisko
+            ? detectedUvazok
+            : null
+
         finalMeno = resolvedMeno
         finalPriezvisko = resolvedPriezvisko
+        finalUvazok = resolvedUvazok
 
-        if (resolvedMeno !== nextMenoCol || resolvedPriezvisko !== nextPriezviskoCol) {
+        if (
+          resolvedMeno !== nextMenoCol ||
+          resolvedPriezvisko !== nextPriezviskoCol ||
+          resolvedUvazok !== nextUvazokCol
+        ) {
           const refreshed = await invoke<ImportFilePreview>('preview_import_employees', {
             sheetName: updated.selectedSheet || null,
             menoCol: resolvedMeno,
             priezviskoCol: resolvedPriezvisko,
+            uvazokCol: resolvedUvazok,
             hasHeaderRow: updated.hasHeaderRow
           })
           if (!mountedRef.current || requestId !== previewRequestIdRef.current) return
@@ -226,6 +256,7 @@ export function EmployeeImportDialog({
       setHasHeaderRow(finalPreview.hasHeaderRow)
       setMenoCol(clampCol(finalMeno, finalPreview.headers.length))
       setPriezviskoCol(clampCol(finalPriezvisko, finalPreview.headers.length))
+      setUvazokCol(finalUvazok !== null && finalUvazok < finalPreview.headers.length ? finalUvazok : null)
     } catch (err) {
       if (!mountedRef.current || requestId !== previewRequestIdRef.current) return
       const msg = String(err)
@@ -246,29 +277,42 @@ export function EmployeeImportDialog({
   const handleSheetChange = (val: string | number) => {
     const nextSheet = String(val)
     setSelectedSheet(nextSheet)
-    void reloadPreview(nextSheet, menoCol, priezviskoCol, hasHeaderRow, true)
+    void reloadPreview(nextSheet, menoCol, priezviskoCol, uvazokCol, hasHeaderRow, true)
   }
 
   const handleMenoColChange = (val: string | number) => {
     const nextCol = Number(val)
     setMenoCol(nextCol)
-    void reloadPreview(selectedSheet, nextCol, priezviskoCol, hasHeaderRow, false)
+    void reloadPreview(selectedSheet, nextCol, priezviskoCol, uvazokCol, hasHeaderRow, false)
   }
 
   const handlePriezviskoColChange = (val: string | number) => {
     const nextCol = Number(val)
     setPriezviskoCol(nextCol)
-    void reloadPreview(selectedSheet, menoCol, nextCol, hasHeaderRow, false)
+    void reloadPreview(selectedSheet, menoCol, nextCol, uvazokCol, hasHeaderRow, false)
+  }
+
+  const handleUvazokColChange = (val: string | number) => {
+    const nextCol = String(val) === NO_UVAZOK_SENTINEL ? null : Number(val)
+    setUvazokCol(nextCol)
+    void reloadPreview(selectedSheet, menoCol, priezviskoCol, nextCol, hasHeaderRow, false)
   }
 
   const handleHeaderToggle = (checked: boolean) => {
     setHasHeaderRow(checked)
-    void reloadPreview(selectedSheet, menoCol, priezviskoCol, checked, false)
+    void reloadPreview(selectedSheet, menoCol, priezviskoCol, uvazokCol, checked, false)
   }
 
   const handleCommit = async () => {
     if (!preview || committing || previewLoading || picking) return
-    if (preview.headers.length < 2 || menoCol === priezviskoCol || preview.summary.validCount === 0) return
+    if (
+      preview.headers.length < 2 ||
+      menoCol === priezviskoCol ||
+      (uvazokCol !== null && (uvazokCol === menoCol || uvazokCol === priezviskoCol)) ||
+      preview.summary.validCount === 0
+    ) {
+      return
+    }
 
     setCommitting(true)
     setError(null)
@@ -277,6 +321,7 @@ export function EmployeeImportDialog({
         sheetName: selectedSheet || null,
         menoCol,
         priezviskoCol,
+        uvazokCol,
         hasHeaderRow
       })
       if (!mountedRef.current) return
@@ -335,6 +380,11 @@ export function EmployeeImportDialog({
     }))
   }, [preview])
 
+  const uvazokColumnOptions = useMemo(
+    () => [{ value: NO_UVAZOK_SENTINEL, label: 'Nepoužiť (100 %)' }, ...columnOptions],
+    [columnOptions]
+  )
+
   const duplicateTotal = useMemo(() => {
     if (!preview) return 0
     return (
@@ -377,6 +427,12 @@ export function EmployeeImportDialog({
 
   const hasTooFewColumns = Boolean(preview && preview.headers.length < 2)
   const hasSameColumn = Boolean(preview && preview.headers.length >= 2 && menoCol === priezviskoCol)
+  const hasUvazokCollision = Boolean(
+    preview && uvazokCol !== null && (uvazokCol === menoCol || uvazokCol === priezviskoCol)
+  )
+  const showUvazokColumn = Boolean(
+    preview && (uvazokCol !== null || preview.rows.some(r => (r.uvazokPercent ?? 100) !== 100))
+  )
   const validCount = preview?.summary.validCount ?? 0
   const canCommit =
     Boolean(preview) &&
@@ -385,15 +441,17 @@ export function EmployeeImportDialog({
     !committing &&
     !hasTooFewColumns &&
     !hasSameColumn &&
+    !hasUvazokCollision &&
     validCount > 0
 
   const footerHint = useMemo(() => {
     if (!preview) return 'Podporované formáty: .xlsx, .xls, .ods, .csv'
     if (hasTooFewColumns) return 'Súbor musí obsahovať aspoň 2 stĺpce (Meno a Priezvisko).'
     if (hasSameColumn) return 'Stĺpec Meno a stĺpec Priezvisko nesmú byť rovnaké.'
+    if (hasUvazokCollision) return 'Stĺpec Úväzok nesmie byť rovnaký ako stĺpec Meno alebo Priezvisko.'
     if (validCount === 0) return 'V súbore nie sú žiadni noví zamestnanci na import.'
     return 'Duplicitné a chybné riadky budú pri importe automaticky preskočené.'
-  }, [preview, hasTooFewColumns, hasSameColumn, validCount])
+  }, [preview, hasTooFewColumns, hasSameColumn, hasUvazokCollision, validCount])
 
   const isBusy = picking || previewLoading || committing
 
@@ -569,6 +627,22 @@ export function EmployeeImportDialog({
                   </div>
 
                   <div className="import-mapping-field">
+                    <label className="import-mapping-label" htmlFor="import-uvazok-col">
+                      Stĺpec Úväzok (voliteľné)
+                    </label>
+                    <UiSelect
+                      inputId="import-uvazok-col"
+                      value={uvazokCol === null ? NO_UVAZOK_SENTINEL : uvazokCol}
+                      disabled={isBusy || columnOptions.length === 0}
+                      invalid={hasUvazokCollision}
+                      options={uvazokColumnOptions}
+                      optionLabel="label"
+                      optionValue="value"
+                      onValueChange={handleUvazokColChange}
+                    />
+                  </div>
+
+                  <div className="import-mapping-field">
                     <label className="import-header-toggle" htmlFor="import-has-header">
                       <UiCheckbox
                         id="import-has-header"
@@ -631,13 +705,14 @@ export function EmployeeImportDialog({
                         <th className="import-row-num">#</th>
                         <th>Meno</th>
                         <th>Priezvisko</th>
+                        {showUvazokColumn && <th>Úväzok</th>}
                         <th>Stav</th>
                       </tr>
                     </thead>
                     <tbody>
                       {visibleRows.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="empty-state">
+                          <td colSpan={showUvazokColumn ? 5 : 4} className="empty-state">
                             {previewLoading ? 'Načítavam náhľad...' : 'Žiadne riadky pre vybraný filter.'}
                           </td>
                         </tr>
@@ -649,6 +724,11 @@ export function EmployeeImportDialog({
                               <td className="import-row-num">{row.rowNumber}</td>
                               <td>{row.meno || '–'}</td>
                               <td>{row.priezvisko || '–'}</td>
+                              {showUvazokColumn && (
+                                <td className="table-num">
+                                  {row.reason?.includes('úväzok') ? '–' : formatUvazokPercent(row.uvazokPercent)}
+                                </td>
+                              )}
                               <td>
                                 <div className="status-cell">
                                   <UiTag value={meta.label} severity={meta.severity} />

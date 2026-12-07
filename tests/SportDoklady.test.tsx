@@ -281,4 +281,44 @@ describe('SportDoklady', () => {
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ severity: 'success' }))
   })
+
+  test('displays part-time úväzok badge and prorated 137,50 € shared § 152b cap', async () => {
+    const currentYear = new Date().getFullYear()
+    mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_zamestnanec') {
+        return { ID: 123, Meno: 'Anna', Priezvisko: 'Polovičná', Archivovany: 0, UvazokPercent: 50, DokladyCount: 1 }
+      }
+      if (cmd === 'get_sport_roky') return [{ Rok: currentYear }]
+      if (cmd === 'get_sport_doklady') {
+        return [
+          {
+            ID: 1,
+            Suma: 100,
+            Preplatene: 55,
+            Schvalene: 'Schválené',
+            Datum: `${currentYear}-02-10`,
+            Poznamka: 'Klub',
+            Rok: currentYear,
+            ZAM_ID: 123,
+            DietaMeno: 'Janko',
+            DietaPriezvisko: 'Polovičný',
+            DietaDatumNarodenia: '2016-01-01',
+            OrganizaciaNazov: 'ŠK',
+            ObdobieOd: '',
+            ObdobieDo: '',
+            Clenstvo6M: 1,
+            TrvalyPobytSR: 1
+          }
+        ]
+      }
+      throw new Error(`unexpected invoke ${cmd}`)
+    })
+
+    const { container } = renderSportDoklady(123)
+    expect(await screen.findByText('50 %')).toBeTruthy()
+    expect(await screen.findByText('55,00 / 137,50 €')).toBeTruthy()
+    expect(screen.getByText(/Ročný limit 137,50 € \(§ 152b\) je spoločný pre všetky deti zamestnanca/)).toBeTruthy()
+    const values = Array.from(container.querySelectorAll('.dashboard .stat-row .value')).map(el => el.textContent)
+    expect(values).toEqual(['100,00 €', '55,00 €', '82,50 €'])
+  })
 })

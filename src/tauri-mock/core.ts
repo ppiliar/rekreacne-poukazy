@@ -16,8 +16,8 @@ import type {
 } from '../types/models'
 import { formatDate, parseDate } from '../utils/dateFormat'
 import {
-  MAX_PREPLATENIE_CENTS,
   PREPLATENIE_RATE_PERCENT,
+  computeAnnualLimitCents,
   computePreplatene,
   fromCents,
   toCents
@@ -77,12 +77,57 @@ function createMockImportWorkbook(): MockWorkbook {
     sheets: {
       Zamestnanci: mainRows,
       Brigádnici: [
-        ['Meno', 'Priezvisko'],
-        ['Filip', 'Lukáč'],
-        ['Zuzana', 'Bieliková']
+        ['Meno', 'Priezvisko', 'Úväzok (%)'],
+        ['Filip', 'Lukáč', '50'],
+        ['Zuzana', 'Bieliková', '75 %']
       ]
     }
   }
+}
+
+function normalizeHeaderForDetect(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+}
+
+function detectUvazokColFromHeaders(headers: string[]): number | null {
+  for (let i = 0; i < headers.length; i++) {
+    const norm = normalizeHeaderForDetect(headers[i] ?? '')
+    if (
+      norm === 'uvazok' ||
+      norm === 'uvazok (%)' ||
+      norm === 'uvazok %' ||
+      norm === 'workload' ||
+      norm === 'fte'
+    ) {
+      return i
+    }
+  }
+  return null
+}
+
+function parseOptionalImportUvazok(raw: string): { ok: true; value: number } | { ok: false } {
+  let trimmed = raw.trim()
+  if (!trimmed) return { ok: true, value: 100 }
+  if (trimmed.endsWith('%')) {
+    trimmed = trimmed.slice(0, -1).trim()
+  }
+  if (!/^[+-]?\d+(?:[.,]\d+)?$/.test(trimmed)) {
+    return { ok: false }
+  }
+  const num = parseDecimal(trimmed)
+  if (!Number.isFinite(num) || num <= 0 || num > 100) {
+    return { ok: false }
+  }
+  const bps = Math.round(num * 100)
+  if (bps < 1 || bps > 10000) {
+    return { ok: false }
+  }
+  return { ok: true, value: bps / 100 }
 }
 
 function classifyMockImportRows(
@@ -90,8 +135,9 @@ function classifyMockImportRows(
   sheetName: string | null | undefined,
   menoCol: number,
   priezviskoCol: number,
+  uvazokCol: number | null,
   hasHeaderRow: boolean
-): { preview: ImportFilePreview; validRows: Array<{ meno: string; priezvisko: string }> } {
+): { preview: ImportFilePreview; validRows: Array<{ meno: string; priezvisko: string; uvazokPercent: number }> } {
   const sheetNames = Object.keys(workbook.sheets)
   const selectedSheet = sheetName && workbook.sheets[sheetName] ? sheetName : sheetNames[0]
   const rawGrid = workbook.sheets[selectedSheet] ?? []
@@ -103,6 +149,8 @@ function classifyMockImportRows(
     headers.push(rawHeader || `Stĺpec ${i + 1}`)
   }
 
+  const detectedUvazokCol = hasHeaderRow ? detectUvazokColFromHeaders(headers) : null
+
   const existingMap = new Map<string, number>()
   for (const z of zamestnanci) {
     existingMap.set(`${z.Meno.trim().toLowerCase()}|${z.Priezvisko.trim().toLowerCase()}`, z.Archivovany ?? 0)
@@ -110,7 +158,7 @@ function classifyMockImportRows(
 
   const seenInFile = new Set<string>()
   const rows: ImportPreviewRow[] = []
-  const validRows: Array<{ meno: string; priezvisko: string }> = []
+  const validRows: Array<{ meno: string; priezvisko: string; uvazokPercent: number }> = []
   const summary: ImportSummary = {
     validCount: 0,
     duplicateActiveCount: 0,
@@ -128,14 +176,32 @@ function classifyMockImportRows(
     const priezvisko = String(raw[priezviskoCol] ?? '').trim()
     const rowNumber = i + 1
 
+    const parsedUvazok =
+      uvazokCol !== null && uvazokCol >= 0
+        ? parseOptionalImportUvazok(String(raw[uvazokCol] ?? ''))
+        : ({ ok: true, value: 100 } as const)
+    const uvazokPercent = parsedUvazok.ok ? parsedUvazok.value : 100
+
     if (!meno) {
       summary.invalidCount++
-      rows.push({ rowNumber, meno, priezvisko, status: 'invalid', reason: 'Chýba meno' })
+      rows.push({ rowNumber, meno, priezvisko, uvazokPercent, status: 'invalid', reason: 'Chýba meno' })
       continue
     }
     if (!priezvisko) {
       summary.invalidCount++
-      rows.push({ rowNumber, meno, priezvisko, status: 'invalid', reason: 'Chýba priezvisko' })
+      rows.push({ rowNumber, meno, priezvisko, uvazokPercent, status: 'invalid', reason: 'Chýba priezvisko' })
+      continue
+    }
+    if (!parsedUvazok.ok) {
+      summary.invalidCount++
+      rows.push({
+        rowNumber,
+        meno,
+        priezvisko,
+        uvazokPercent: 100,
+        status: 'invalid',
+        reason: 'Neplatný úväzok (povolené 0,01 – 100 %)'
+      })
       continue
     }
 
@@ -144,24 +210,24 @@ function classifyMockImportRows(
       const archived = existingMap.get(key) !== 0
       if (archived) {
         summary.duplicateArchivedCount++
-        rows.push({ rowNumber, meno, priezvisko, status: 'duplicate_archived', reason: 'Existuje v archíve' })
+        rows.push({ rowNumber, meno, priezvisko, uvazokPercent, status: 'duplicate_archived', reason: 'Existuje v archíve' })
       } else {
         summary.duplicateActiveCount++
-        rows.push({ rowNumber, meno, priezvisko, status: 'duplicate_active', reason: 'Už existuje medzi aktívnymi' })
+        rows.push({ rowNumber, meno, priezvisko, uvazokPercent, status: 'duplicate_active', reason: 'Už existuje medzi aktívnymi' })
       }
       continue
     }
 
     if (seenInFile.has(key)) {
       summary.duplicateInFileCount++
-      rows.push({ rowNumber, meno, priezvisko, status: 'duplicate_in_file', reason: 'Duplicitný riadok v súbore' })
+      rows.push({ rowNumber, meno, priezvisko, uvazokPercent, status: 'duplicate_in_file', reason: 'Duplicitný riadok v súbore' })
       continue
     }
 
     seenInFile.add(key)
     summary.validCount++
-    validRows.push({ meno, priezvisko })
-    rows.push({ rowNumber, meno, priezvisko, status: 'valid', reason: null })
+    validRows.push({ meno, priezvisko, uvazokPercent })
+    rows.push({ rowNumber, meno, priezvisko, uvazokPercent, status: 'valid', reason: null })
   }
 
   return {
@@ -172,6 +238,7 @@ function classifyMockImportRows(
       headers,
       detectedMenoCol: maxCols > 0 ? 0 : null,
       detectedPriezviskoCol: maxCols > 1 ? 1 : null,
+      detectedUvazokCol,
       hasHeaderRow,
       totalRows: rows.length,
       rows,
@@ -195,6 +262,18 @@ function validateSuma(suma: unknown): number {
     throw 'Suma musí byť väčšia ako 0,00 €.'
   }
   return fromCents(cents)
+}
+
+function validateUvazokPercent(value: unknown): number {
+  const num = typeof value === 'number' ? value : parseDecimal(value as string | null | undefined)
+  if (!Number.isFinite(num) || num <= 0 || num > 100) {
+    throw 'Úväzok musí byť v rozsahu 0,01 % až 100 %.'
+  }
+  const bps = Math.round(num * 100)
+  if (bps < 1 || bps > 10000) {
+    throw 'Úväzok musí byť v rozsahu 0,01 % až 100 %.'
+  }
+  return bps / 100
 }
 
 function validateRok(rok: unknown): number {
@@ -278,6 +357,9 @@ function computeYearRecalculation<
   zamId: number,
   rok: number
 ): { preview: RecalcPreview; updates: Array<{ id: number; newCents: number }> } {
+  const emp = zamestnanci.find(z => z.ID === zamId)
+  const annualLimitCents = computeAnnualLimitCents(emp?.UvazokPercent)
+
   const targetRows = rows
     .filter(r => r.ZAM_ID === zamId && r.Rok === rok)
     .map(r => ({
@@ -298,7 +380,7 @@ function computeYearRecalculation<
   for (const row of targetRows) {
     if (row.schvalene !== 'Schválené') continue
     const requestedCents = compute55PercentCents(row.sumaCents)
-    const remainingCents = Math.max(0, MAX_PREPLATENIE_CENTS - usedApprovedCents)
+    const remainingCents = Math.max(0, annualLimitCents - usedApprovedCents)
     const newCents = Math.min(requestedCents, remainingCents)
 
     usedApprovedCents += newCents
@@ -311,7 +393,7 @@ function computeYearRecalculation<
     }
   }
 
-  const remainingAfterApproved = Math.max(0, MAX_PREPLATENIE_CENTS - usedApprovedCents)
+  const remainingAfterApproved = Math.max(0, annualLimitCents - usedApprovedCents)
   for (const row of targetRows) {
     if (row.schvalene === 'Čakajúce') {
       const requestedCents = compute55PercentCents(row.sumaCents)
@@ -398,6 +480,7 @@ function withEmployeeMeta(z: Zamestnanec, rok: number): Zamestnanec {
   return {
     ...z,
     Archivovany: z.Archivovany ?? 0,
+    UvazokPercent: z.UvazokPercent ?? 100,
     DokladyCount: empDoklady.length + empSport.length,
     DokladyCountRok: empDokladyYear.length + empSportYear.length,
     RekrePreplateneRok: fromCents(rekreCents),
@@ -440,7 +523,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
 
     case 'add_doklad': {
       const zamId = Number(args.zamId)
-      ensureEmployeeActive(zamId)
+      const emp = ensureEmployeeActive(zamId)
 
       const rok = validateRok(args.rok)
       const suma = validateSuma(args.suma)
@@ -449,7 +532,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       validateApprovedDatum(normalizedDatum, schvalene, rok)
 
       const approvedSum = computeApprovedSum(doklady, zamId, rok)
-      const preplatene = computePreplatene(suma, approvedSum, schvalene)
+      const preplatene = computePreplatene(suma, approvedSum, schvalene, emp.UvazokPercent)
 
       const newDoc: Doklad = {
         ID: nextDokladId++,
@@ -477,7 +560,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       const id = Number(args.id)
       const target = doklady.find(d => d.ID === id)
       if (!target) throw 'Záznam nebol nájdený.'
-      ensureEmployeeActive(target.ZAM_ID)
+      const emp = ensureEmployeeActive(target.ZAM_ID)
 
       const rok = validateRok(args.rok)
       const suma = validateSuma(args.suma)
@@ -488,7 +571,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       const approvedSum = computeApprovedSum(doklady, target.ZAM_ID, rok, target.ID)
 
       target.Suma = suma
-      target.Preplatene = computePreplatene(suma, approvedSum, schvalene)
+      target.Preplatene = computePreplatene(suma, approvedSum, schvalene, emp.UvazokPercent)
       target.Datum = normalizedDatum || '-'
       target.Schvalene = schvalene
       target.Poznamka = normalizeString(args.poznamka)
@@ -518,7 +601,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
 
     case 'add_sport_doklad': {
       const zamId = Number(args.zamId)
-      ensureEmployeeActive(zamId)
+      const emp = ensureEmployeeActive(zamId)
 
       const rok = validateRok(args.rok)
       const suma = validateSuma(args.suma)
@@ -537,7 +620,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       }
 
       const approvedSum = computeApprovedSum(sportDoklady, zamId, rok)
-      const preplatene = computePreplatene(suma, approvedSum, schvalene)
+      const preplatene = computePreplatene(suma, approvedSum, schvalene, emp.UvazokPercent)
 
       const newDoc: SportDoklad = {
         ID: nextSportDokladId++,
@@ -573,7 +656,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       const id = Number(args.id)
       const target = sportDoklady.find(d => d.ID === id)
       if (!target) throw 'Záznam nebol nájdený.'
-      ensureEmployeeActive(target.ZAM_ID)
+      const emp = ensureEmployeeActive(target.ZAM_ID)
 
       const rok = validateRok(args.rok)
       const suma = validateSuma(args.suma)
@@ -606,7 +689,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       target.Rok = rok
 
       const approvedSum = computeApprovedSum(sportDoklady, target.ZAM_ID, target.Rok, target.ID)
-      target.Preplatene = computePreplatene(target.Suma, approvedSum, target.Schvalene)
+      target.Preplatene = computePreplatene(target.Suma, approvedSum, target.Schvalene, emp.UvazokPercent)
 
       return null as T
     }
@@ -726,11 +809,17 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
           : 'Zamestnanec s týmto menom a priezviskom už existuje.'
       }
 
+      const uvazokPercent =
+        args.uvazokPercent !== undefined && args.uvazokPercent !== null
+          ? validateUvazokPercent(args.uvazokPercent)
+          : 100
+
       const newEmp: Zamestnanec = {
         ID: nextEmployeeId++,
         Meno: meno,
         Priezvisko: priezvisko,
         Archivovany: 0,
+        UvazokPercent: uvazokPercent,
         DokladyCount: 0
       }
       zamestnanci.push(newEmp)
@@ -787,6 +876,9 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
 
       target.Meno = meno
       target.Priezvisko = priezvisko
+      if (args.uvazokPercent !== undefined && args.uvazokPercent !== null) {
+        target.UvazokPercent = validateUvazokPercent(args.uvazokPercent)
+      }
       return null as T
     }
 
@@ -831,7 +923,10 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
 
     case 'pick_import_employees_file': {
       pendingImportWorkbook = createMockImportWorkbook()
-      return classifyMockImportRows(pendingImportWorkbook, null, 0, 1, true).preview as T
+      const firstSheetName = Object.keys(pendingImportWorkbook.sheets)[0]
+      const firstHeaders = pendingImportWorkbook.sheets[firstSheetName]?.[0] ?? []
+      const initialUvazokCol = detectUvazokColFromHeaders(firstHeaders)
+      return classifyMockImportRows(pendingImportWorkbook, null, 0, 1, initialUvazokCol, true).preview as T
     }
 
     case 'preview_import_employees': {
@@ -841,8 +936,10 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       const sheetName = typeof args.sheetName === 'string' ? args.sheetName : null
       const menoCol = Number(args.menoCol ?? 0)
       const priezviskoCol = Number(args.priezviskoCol ?? 1)
+      const uvazokCol =
+        args.uvazokCol !== undefined && args.uvazokCol !== null ? Number(args.uvazokCol) : null
       const hasHeaderRow = Boolean(args.hasHeaderRow)
-      return classifyMockImportRows(pendingImportWorkbook, sheetName, menoCol, priezviskoCol, hasHeaderRow).preview as T
+      return classifyMockImportRows(pendingImportWorkbook, sheetName, menoCol, priezviskoCol, uvazokCol, hasHeaderRow).preview as T
     }
 
     case 'commit_import_employees': {
@@ -852,12 +949,15 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
       const sheetName = typeof args.sheetName === 'string' ? args.sheetName : null
       const menoCol = Number(args.menoCol ?? 0)
       const priezviskoCol = Number(args.priezviskoCol ?? 1)
+      const uvazokCol =
+        args.uvazokCol !== undefined && args.uvazokCol !== null ? Number(args.uvazokCol) : null
       const hasHeaderRow = Boolean(args.hasHeaderRow)
       const { preview, validRows } = classifyMockImportRows(
         pendingImportWorkbook,
         sheetName,
         menoCol,
         priezviskoCol,
+        uvazokCol,
         hasHeaderRow
       )
       for (const item of validRows) {
@@ -866,6 +966,7 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
           Meno: item.meno,
           Priezvisko: item.priezvisko,
           Archivovany: 0,
+          UvazokPercent: item.uvazokPercent,
           DokladyCount: 0
         })
       }

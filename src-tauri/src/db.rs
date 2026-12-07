@@ -1,4 +1,6 @@
-use crate::import::{ImportCommitResult, ImportPreviewRow, ImportRowStatus, ImportSummary};
+use crate::import::{
+    ImportCandidateRow, ImportCommitResult, ImportPreviewRow, ImportRowStatus, ImportSummary,
+};
 use rusqlite::backup::Backup;
 use rusqlite::{Connection, OpenFlags, Result as SqliteResult, TransactionBehavior};
 use rusqlite_migration::{M, Migrations};
@@ -13,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_PREPLATENIE_CENTS: i64 = 27_500;
 const PREPLATENIE_RATE_PERCENT: i64 = 55;
-pub(crate) const LATEST_SCHEMA_VERSION: i32 = 3;
+pub(crate) const LATEST_SCHEMA_VERSION: i32 = 4;
 const MAX_PRE_MIGRATION_BACKUPS: usize = 3;
 const MAX_DAILY_BACKUPS: usize = 5;
 const MAX_PRE_RESTORE_BACKUPS: usize = 3;
@@ -105,6 +107,8 @@ pub struct Zamestnanec {
     pub priezvisko: String,
     #[serde(rename = "Archivovany")]
     pub archivovany: i32,
+    #[serde(rename = "UvazokPercent")]
+    pub uvazok_percent: f64,
     #[serde(rename = "DokladyCount")]
     pub doklady_count: i64,
     #[serde(rename = "DokladyCountRok")]
@@ -607,7 +611,9 @@ impl Database {
             ));
         }
 
-        let zam_cols: &[&str] = if source_version >= 2 {
+        let zam_cols: &[&str] = if source_version >= 4 {
+            &["ID", "Meno", "Priezvisko", "Archivovany", "UvazokPercent"]
+        } else if source_version >= 2 {
             &["ID", "Meno", "Priezvisko", "Archivovany"]
         } else {
             &["ID", "Meno", "Priezvisko"]
@@ -916,6 +922,7 @@ impl Database {
                 CREATE INDEX IF NOT EXISTS idx_sport_doklady_zam_rok ON SportDoklady(ZAM_ID, Rok);
                 CREATE INDEX IF NOT EXISTS idx_sport_doklady_rok ON SportDoklady(Rok);",
             ),
+            M::up("ALTER TABLE Zamestnanci ADD COLUMN UvazokPercent REAL NOT NULL DEFAULT 100.0;"),
         ];
         Migrations::from_slice(MIGRATIONS)
     }
@@ -1080,6 +1087,40 @@ impl Database {
 
     pub(crate) fn compute_55_percent_cents(suma_cents: i64) -> i64 {
         (suma_cents * PREPLATENIE_RATE_PERCENT + 50) / 100
+    }
+
+    pub(crate) fn validate_uvazok_percent(value: f64) -> Result<f64, DbError> {
+        if !value.is_finite() || value <= 0.0 || value > 100.0 {
+            return Err(DbError::Validation(
+                "Úväzok musí byť v rozsahu 0,01 % až 100 %.".to_string(),
+            ));
+        }
+        let bps = (value * 100.0).round() as i64;
+        if !(1..=10_000).contains(&bps) {
+            return Err(DbError::Validation(
+                "Úväzok musí byť v rozsahu 0,01 % až 100 %.".to_string(),
+            ));
+        }
+        Ok((bps as f64) / 100.0)
+    }
+
+    pub(crate) fn annual_limit_cents_for_uvazok(uvazok_percent: f64) -> i64 {
+        let safe = if uvazok_percent.is_finite() && uvazok_percent > 0.0 {
+            uvazok_percent
+        } else {
+            100.0
+        };
+        let bps = ((safe * 100.0).round() as i64).clamp(1, 10_000);
+        (MAX_PREPLATENIE_CENTS * bps + 9_999) / 10_000
+    }
+
+    fn employee_annual_limit_cents(conn: &Connection, zam_id: i32) -> Result<i64, DbError> {
+        let uvazok_percent: f64 = conn.query_row(
+            "SELECT UvazokPercent FROM Zamestnanci WHERE ID = ?",
+            [zam_id],
+            |row| row.get(0),
+        )?;
+        Ok(Self::annual_limit_cents_for_uvazok(uvazok_percent))
     }
 
     fn validate_schvalene(schvalene: &str) -> Result<&str, DbError> {
@@ -1261,7 +1302,8 @@ impl Database {
             _ => return Err(DbError::Validation("Neplatný typ dokladu.".to_string())),
         };
 
-        let remaining_cents = (MAX_PREPLATENIE_CENTS - used_cents).max(0);
+        let annual_limit_cents = Self::employee_annual_limit_cents(conn, zam_id)?;
+        let remaining_cents = (annual_limit_cents - used_cents).max(0);
         Ok(requested_cents.min(remaining_cents))
     }
 
@@ -1304,7 +1346,12 @@ impl Database {
         Ok(())
     }
 
-    pub fn add_zamestnanec(&self, meno: &str, priezvisko: &str) -> Result<(), DbError> {
+    pub fn add_zamestnanec(
+        &self,
+        meno: &str,
+        priezvisko: &str,
+        uvazok_percent: Option<f64>,
+    ) -> Result<(), DbError> {
         let meno = meno.trim();
         let priezvisko = priezvisko.trim();
         if meno.is_empty() || priezvisko.is_empty() {
@@ -1312,6 +1359,10 @@ impl Database {
                 "Meno a priezvisko sú povinné.".to_string(),
             ));
         }
+        let uvazok = match uvazok_percent {
+            Some(v) => Self::validate_uvazok_percent(v)?,
+            None => 100.0,
+        };
 
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1322,8 +1373,8 @@ impl Database {
         }
 
         tx.execute(
-            "INSERT INTO Zamestnanci (Meno, Priezvisko) VALUES (?, ?)",
-            [meno, priezvisko],
+            "INSERT INTO Zamestnanci (Meno, Priezvisko, UvazokPercent) VALUES (?, ?, ?)",
+            rusqlite::params![meno, priezvisko, uvazok],
         )?;
         tx.commit()?;
         Ok(())
@@ -1331,7 +1382,7 @@ impl Database {
 
     fn classify_rows_on_conn(
         conn: &Connection,
-        raw_rows: Vec<(usize, String, String)>,
+        raw_rows: Vec<ImportCandidateRow>,
     ) -> Result<(Vec<ImportPreviewRow>, ImportSummary), DbError> {
         let mut existing: HashMap<(String, String), bool> = HashMap::new();
         {
@@ -1363,9 +1414,14 @@ impl Database {
         let mut preview_rows = Vec::with_capacity(raw_rows.len());
         let mut summary = ImportSummary::default();
 
-        for (row_number, raw_meno, raw_priezvisko) in raw_rows {
-            let meno = raw_meno.trim().to_string();
-            let priezvisko = raw_priezvisko.trim().to_string();
+        for candidate in raw_rows {
+            let row_number = candidate.row_number;
+            let meno = candidate.meno.trim().to_string();
+            let priezvisko = candidate.priezvisko.trim().to_string();
+            let (uvazok_percent, uvazok_valid) = match candidate.uvazok_percent {
+                Ok(v) => (v, true),
+                Err(()) => (0.0, false),
+            };
 
             let (status, reason) = if meno.is_empty() && priezvisko.is_empty() {
                 summary.invalid_count += 1;
@@ -1381,6 +1437,12 @@ impl Database {
                 (
                     ImportRowStatus::Invalid,
                     Some("Chýba priezvisko".to_string()),
+                )
+            } else if !uvazok_valid {
+                summary.invalid_count += 1;
+                (
+                    ImportRowStatus::Invalid,
+                    Some("Neplatný úväzok (povolené 0,01 – 100 %)".to_string()),
                 )
             } else {
                 let key = (meno.to_lowercase(), priezvisko.to_lowercase());
@@ -1418,6 +1480,7 @@ impl Database {
                 row_number,
                 meno,
                 priezvisko,
+                uvazok_percent,
                 status,
                 reason,
             });
@@ -1428,7 +1491,7 @@ impl Database {
 
     pub fn classify_employee_import(
         &self,
-        raw_rows: Vec<(usize, String, String)>,
+        raw_rows: Vec<ImportCandidateRow>,
     ) -> Result<(Vec<ImportPreviewRow>, ImportSummary), DbError> {
         let conn = self.lock_conn()?;
         Self::classify_rows_on_conn(&conn, raw_rows)
@@ -1436,7 +1499,7 @@ impl Database {
 
     pub fn import_zamestnanci(
         &self,
-        raw_rows: Vec<(usize, String, String)>,
+        raw_rows: Vec<ImportCandidateRow>,
     ) -> Result<ImportCommitResult, DbError> {
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1444,11 +1507,12 @@ impl Database {
 
         let mut imported_count = 0usize;
         {
-            let mut stmt =
-                tx.prepare("INSERT INTO Zamestnanci (Meno, Priezvisko) VALUES (?, ?)")?;
+            let mut stmt = tx.prepare(
+                "INSERT INTO Zamestnanci (Meno, Priezvisko, UvazokPercent) VALUES (?, ?, ?)",
+            )?;
             for row in rows {
                 if row.status == ImportRowStatus::Valid {
-                    stmt.execute(rusqlite::params![row.meno, row.priezvisko])?;
+                    stmt.execute(rusqlite::params![row.meno, row.priezvisko, row.uvazok_percent])?;
                     imported_count += 1;
                 }
             }
@@ -1464,7 +1528,13 @@ impl Database {
         })
     }
 
-    pub fn edit_zamestnanec(&self, id: i32, meno: &str, priezvisko: &str) -> Result<(), DbError> {
+    pub fn edit_zamestnanec(
+        &self,
+        id: i32,
+        meno: &str,
+        priezvisko: &str,
+        uvazok_percent: Option<f64>,
+    ) -> Result<(), DbError> {
         let meno = meno.trim();
         let priezvisko = priezvisko.trim();
         if meno.is_empty() || priezvisko.is_empty() {
@@ -1472,6 +1542,10 @@ impl Database {
                 "Meno a priezvisko sú povinné.".to_string(),
             ));
         }
+        let validated_uvazok = match uvazok_percent {
+            Some(v) => Some(Self::validate_uvazok_percent(v)?),
+            None => None,
+        };
 
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1481,10 +1555,16 @@ impl Database {
             None => {}
         }
 
-        let affected = tx.execute(
-            "UPDATE Zamestnanci SET Meno=?, Priezvisko=? WHERE ID=?",
-            rusqlite::params![meno, priezvisko, id],
-        )?;
+        let affected = match validated_uvazok {
+            Some(uvazok) => tx.execute(
+                "UPDATE Zamestnanci SET Meno=?, Priezvisko=?, UvazokPercent=? WHERE ID=?",
+                rusqlite::params![meno, priezvisko, uvazok, id],
+            )?,
+            None => tx.execute(
+                "UPDATE Zamestnanci SET Meno=?, Priezvisko=? WHERE ID=?",
+                rusqlite::params![meno, priezvisko, id],
+            )?,
+        };
         if affected == 0 {
             return Err(DbError::NotFound);
         }
@@ -1559,18 +1639,19 @@ impl Database {
     }
 
     fn map_zamestnanec_row(row: &rusqlite::Row<'_>) -> SqliteResult<Zamestnanec> {
-        let rekre_cents: i64 = row.get(6)?;
-        let sport_cents: i64 = row.get(7)?;
+        let rekre_cents: i64 = row.get(7)?;
+        let sport_cents: i64 = row.get(8)?;
         Ok(Zamestnanec {
             id: row.get(0)?,
             meno: row.get(1)?,
             priezvisko: row.get(2)?,
             archivovany: row.get(3)?,
-            doklady_count: row.get(4)?,
-            doklady_count_rok: row.get(5)?,
+            uvazok_percent: row.get(4)?,
+            doklady_count: row.get(5)?,
+            doklady_count_rok: row.get(6)?,
             rekre_preplatene_rok: Self::cents_to_euros(rekre_cents),
             sport_preplatene_rok: Self::cents_to_euros(sport_cents),
-            cakajuce_count: row.get(8)?,
+            cakajuce_count: row.get(9)?,
         })
     }
 
@@ -1578,7 +1659,7 @@ impl Database {
         let conn = self.lock_conn()?;
         let target_rok = Self::current_local_year(&conn)?;
         let row = conn.query_row(
-            "SELECT z.ID, z.Meno, z.Priezvisko, z.Archivovany,
+            "SELECT z.ID, z.Meno, z.Priezvisko, z.Archivovany, z.UvazokPercent,
                     (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID) +
                     (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID) AS DokladyCount,
                     (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID AND d.Rok = ?1) +
@@ -1603,7 +1684,7 @@ impl Database {
             None => Self::current_local_year(&conn)?,
         };
         let mut stmt = conn.prepare(
-            "SELECT z.ID, z.Meno, z.Priezvisko, z.Archivovany,
+            "SELECT z.ID, z.Meno, z.Priezvisko, z.Archivovany, z.UvazokPercent,
                     (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID) +
                     (SELECT COUNT(*) FROM SportDoklady s WHERE s.ZAM_ID = z.ID) AS DokladyCount,
                     (SELECT COUNT(*) FROM Doklady d WHERE d.ZAM_ID = z.ID AND d.Rok = ?1) +
@@ -2126,6 +2207,8 @@ impl Database {
 
         rows_vec.sort_by(|a, b| a.sort_datum.cmp(&b.sort_datum).then_with(|| a.id.cmp(&b.id)));
 
+        let annual_limit_cents = Self::employee_annual_limit_cents(conn, zam_id)?;
+
         let mut used_approved_cents: i64 = 0;
         let mut current_total_cents: i64 = 0;
         let mut recalculated_total_cents: i64 = 0;
@@ -2137,7 +2220,7 @@ impl Database {
                 continue;
             }
             let requested_cents = Self::compute_55_percent_cents(row.suma_cents);
-            let remaining_cents = (MAX_PREPLATENIE_CENTS - used_approved_cents).max(0);
+            let remaining_cents = (annual_limit_cents - used_approved_cents).max(0);
             let new_cents = requested_cents.min(remaining_cents);
 
             used_approved_cents += new_cents;
@@ -2150,7 +2233,7 @@ impl Database {
             }
         }
 
-        let remaining_after_approved = (MAX_PREPLATENIE_CENTS - used_approved_cents).max(0);
+        let remaining_after_approved = (annual_limit_cents - used_approved_cents).max(0);
         for row in &rows_vec {
             if row.schvalene == "Čakajúce" {
                 let requested_cents = Self::compute_55_percent_cents(row.suma_cents);

@@ -16,6 +16,7 @@ export interface Zamestnanec {
   RekrePreplateneRok?: number
   SportPreplateneRok?: number
   CakajuceCount?: number
+  UvazokPercent?: number
 }
 
 export interface Doklad {
@@ -141,6 +142,7 @@ export interface ImportPreviewRow {
   rowNumber: number
   meno: string
   priezvisko: string
+  uvazokPercent: number
   status: ImportRowStatus
   reason: string | null
 }
@@ -160,6 +162,7 @@ export interface ImportFilePreview {
   headers: string[]
   detectedMenoCol: number | null
   detectedPriezviskoCol: number | null
+  detectedUvazokCol: number | null
   hasHeaderRow: boolean
   totalRows: number
   rows: ImportPreviewRow[]

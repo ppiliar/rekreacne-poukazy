@@ -22,7 +22,14 @@ import { UiTag } from './ui/UiTag'
 import { UiTooltip } from './ui/UiTooltip'
 import { confirmService } from '../utils/confirm'
 import { formatDate, formatDateDisplay, formatDateRange, parseDate } from '../utils/dateFormat'
-import { MAX_PREPLATENIE, MAX_PREPLATENIE_CENTS, fromCents, toCents } from '../utils/money'
+import {
+  computeAnnualLimit,
+  computeAnnualLimitCents,
+  formatUvazokPercent,
+  fromCents,
+  normalizeUvazokPercent,
+  toCents
+} from '../utils/money'
 import { formatDecimal } from '../utils/numberFormat'
 import { getSportEligibilityWarnings } from '../utils/sportValidation'
 import { pluralizeSk } from '../utils/text'
@@ -301,18 +308,12 @@ export function SportDoklady({ compData, onSwitch }: SportDokladyProps) {
     }
   }, [tableData])
 
-  const moznePrep = useMemo(() => {
-    const remainingCents = Math.max(0, MAX_PREPLATENIE_CENTS - toCents(celkPrepSchvalene))
-    return formatDecimal(fromCents(remainingCents))
-  }, [celkPrepSchvalene])
-
-  const percent = useMemo(() => {
-    const prepCents = toCents(celkPrepSchvalene)
-    const pct = Math.floor((prepCents / MAX_PREPLATENIE_CENTS) * 100)
-    return Math.min(100, Math.max(0, pct))
-  }, [celkPrepSchvalene])
-
-  const maxPreplatenieFormatted = useMemo(() => formatDecimal(MAX_PREPLATENIE), [])
+  const employeeUvazok = normalizeUvazokPercent(zamestnanec.UvazokPercent)
+  const annualLimitCents = computeAnnualLimitCents(employeeUvazok)
+  const annualLimit = computeAnnualLimit(employeeUvazok)
+  const moznePrep = formatDecimal(fromCents(Math.max(0, annualLimitCents - toCents(celkPrepSchvalene))))
+  const percent = Math.min(100, Math.max(0, Math.floor((toCents(celkPrepSchvalene) / annualLimitCents) * 100)))
+  const maxPreplatenieFormatted = formatDecimal(annualLimit)
   const isArchived = Number(zamestnanec?.Archivovany ?? 0) === 1
 
   const restoreEmployee = async () => {
@@ -718,6 +719,11 @@ export function SportDoklady({ compData, onSwitch }: SportDokladyProps) {
               <h1 className="employee-name">
                 {zamestnanec.Meno} {zamestnanec.Priezvisko}
               </h1>
+              {employeeUvazok < 100 && (
+                <span className="uvazok-badge" title={`Úväzok: ${formatUvazokPercent(employeeUvazok)}`}>
+                  {formatUvazokPercent(employeeUvazok)}
+                </span>
+              )}
               <span className="page-badge badge-sport">
                 <DumbbellIcon className="badge-icon" /> Športové
               </span>
@@ -843,6 +849,7 @@ export function SportDoklady({ compData, onSwitch }: SportDokladyProps) {
           <div className="print-meta">
             <div>
               <strong>Zamestnanec:</strong> {zamestnanec.Meno} {zamestnanec.Priezvisko}
+              {employeeUvazok < 100 ? ` (úväzok ${formatUvazokPercent(employeeUvazok)})` : ''}
             </div>
             <div>
               <strong>Rok:</strong> {rok}

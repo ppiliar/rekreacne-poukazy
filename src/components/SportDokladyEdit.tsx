@@ -13,11 +13,13 @@ import { UiTextarea } from './ui/UiTextarea'
 import { confirmService } from '../utils/confirm'
 import { formatDate, parseDate } from '../utils/dateFormat'
 import {
-  MAX_PREPLATENIE,
-  MAX_PREPLATENIE_CENTS,
   PREPLATENIE_RATE_PERCENT,
+  computeAnnualLimit,
+  computeAnnualLimitCents,
   computePreplatene,
+  formatUvazokPercent,
   fromCents,
+  normalizeUvazokPercent,
   toCents
 } from '../utils/money'
 import { formatDecimal, parseDecimal } from '../utils/numberFormat'
@@ -110,6 +112,12 @@ export function SportDokladyEdit({ compData, onSwitch }: SportDokladyEditProps) 
     const targetZamId = compData?.zamId
     if (!emp || emp.ID !== Number(targetZamId)) return false
     return Number(emp.Archivovany ?? 0) !== 0
+  })
+  const [employeeUvazok, setEmployeeUvazok] = useState<number>(() => {
+    const emp = getUiState().currentEmployee
+    const targetZamId = compData?.zamId
+    if (!emp || emp.ID !== Number(targetZamId)) return 100
+    return normalizeUvazokPercent(emp.UvazokPercent)
   })
 
   const [form, setForm] = useState<SportEditFormState>(() => ({
@@ -252,6 +260,7 @@ export function SportDokladyEdit({ compData, onSwitch }: SportDokladyEditProps) 
           if (mountedRef.current && requestId === loadRequestIdRef.current && emp) {
             setEmployeeName(`${emp.Meno} ${emp.Priezvisko}`.trim())
             setIsArchived(Number(emp.Archivovany ?? 0) !== 0)
+            setEmployeeUvazok(normalizeUvazokPercent(emp.UvazokPercent))
           }
         } catch {
           // Fallback to AppContext currentEmployee
@@ -314,17 +323,19 @@ export function SportDokladyEdit({ compData, onSwitch }: SportDokladyEditProps) 
   }, [form.rok])
 
   const effectiveExistingSum = isRokValid && !existingLoadError ? existingPreplateneSchvaleneSum : 0
+  const annualLimitCents = useMemo(() => computeAnnualLimitCents(employeeUvazok), [employeeUvazok])
+  const annualLimit = useMemo(() => computeAnnualLimit(employeeUvazok), [employeeUvazok])
 
   const preplatene = useMemo(
-    () => computePreplatene(form.suma, effectiveExistingSum, form.schvalene),
-    [form.suma, effectiveExistingSum, form.schvalene]
+    () => computePreplatene(form.suma, effectiveExistingSum, form.schvalene, employeeUvazok),
+    [form.suma, effectiveExistingSum, form.schvalene, employeeUvazok]
   )
 
   const eligibilityWarnings = useMemo(() => getSportEligibilityWarnings(form), [form])
 
   const remainingCents = useMemo(
-    () => Math.max(0, MAX_PREPLATENIE_CENTS - toCents(effectiveExistingSum)),
-    [effectiveExistingSum]
+    () => Math.max(0, annualLimitCents - toCents(effectiveExistingSum)),
+    [annualLimitCents, effectiveExistingSum]
   )
 
   const requestedCents = useMemo(() => {
@@ -334,27 +345,27 @@ export function SportDokladyEdit({ compData, onSwitch }: SportDokladyEditProps) 
   }, [form.suma])
 
   const remainingLimitFormatted = useMemo(() => formatDecimal(fromCents(remainingCents)), [remainingCents])
-  const maxPreplatenieFormatted = useMemo(() => formatDecimal(MAX_PREPLATENIE), [])
+  const maxPreplatenieFormatted = useMemo(() => formatDecimal(annualLimit), [annualLimit])
 
-  const capNotice = useMemo(() => {
-    if (!isRokValid || existingLoadError || form.schvalene === 'Zamietnuté') return null
-    if (remainingCents === 0) {
-      return `Ročný limit ${maxPreplatenieFormatted} € za rok ${form.rok} je už vyčerpaný – preplatenie bude 0,00 €.`
+  const preplateneHint: { text: string; warn: boolean } | null = (() => {
+    if (existingLoadError || !isRokValid) return null
+    if (remainingCents <= 0) {
+      return {
+        text: `Ročný limit za rok ${form.rok} (${maxPreplatenieFormatted} €) je vyčerpaný – preplatí sa 0,00 €`,
+        warn: true
+      }
     }
-    if (requestedCents > remainingCents) {
-      return `55 % zo sumy (${formatDecimal(fromCents(requestedCents))} €) presahuje zostávajúci ročný limit – preplatené je obmedzené na ${remainingLimitFormatted} €.`
+    if (form.schvalene !== 'Zamietnuté' && toCents(form.suma) > 0 && requestedCents > remainingCents) {
+      return {
+        text: `Krátené na zostávajúci limit ${remainingLimitFormatted} € (55 % by bolo ${formatDecimal(fromCents(requestedCents))} €)`,
+        warn: true
+      }
     }
-    return null
-  }, [
-    isRokValid,
-    existingLoadError,
-    form.schvalene,
-    form.rok,
-    remainingCents,
-    requestedCents,
-    maxPreplatenieFormatted,
-    remainingLimitFormatted
-  ])
+    return {
+      text: `Zostáva z limitu ${form.rok}: ${remainingLimitFormatted} € (spoločný limit pre všetky deti)`,
+      warn: false
+    }
+  })()
 
   const datumYear = useMemo(() => {
     const parsed = parseDate(form.datum)
@@ -598,8 +609,15 @@ export function SportDokladyEdit({ compData, onSwitch }: SportDokladyEditProps) 
         <div className="form-container form-container--wide">
           <h1 className="form-title">Upraviť športový doklad</h1>
           {employeeName && (
-            <p className="form-subtitle">
-              Zamestnanec: <strong>{employeeName}</strong>
+            <p className="form-subtitle" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span>
+                Zamestnanec: <strong>{employeeName}</strong>
+              </span>
+              {employeeUvazok < 100 && (
+                <span className="uvazok-badge" title={`Úväzok: ${formatUvazokPercent(employeeUvazok)}`}>
+                  {formatUvazokPercent(employeeUvazok)}
+                </span>
+              )}
             </p>
           )}
 
@@ -828,12 +846,11 @@ export function SportDokladyEdit({ compData, onSwitch }: SportDokladyEditProps) 
                   />
                   {existingLoadError ? (
                     <small className="field-error">{existingLoadError}</small>
-                  ) : isRokValid ? (
-                    <small className="field-hint">
-                      Zostávajúci ročný limit za rok {form.rok}: {remainingLimitFormatted} € z {maxPreplatenieFormatted} € (spoločný pre všetky deti zamestnanca).
+                  ) : preplateneHint ? (
+                    <small className={preplateneHint.warn ? 'field-hint field-hint--warn' : 'field-hint'}>
+                      {preplateneHint.text}
                     </small>
                   ) : null}
-                  {capNotice && <small className="field-hint field-hint--warn">{capNotice}</small>}
                 </div>
               </div>
 

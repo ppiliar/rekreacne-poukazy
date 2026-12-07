@@ -41,6 +41,9 @@ describe('SportDokladyAdd', () => {
 
   test('hides eligibility alert on untouched form, supports child profile autofill, and auto-calculates preplatene', async () => {
     mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_zamestnanec') {
+        return { ID: 10, Meno: 'Ján', Priezvisko: 'Novák', Archivovany: 0, UvazokPercent: 100, DokladyCount: 2 }
+      }
       if (cmd === 'get_sport_child_profiles') {
         return [
           {
@@ -93,6 +96,9 @@ describe('SportDokladyAdd', () => {
     const onSwitch = vi.fn<(view: ViewName, data?: unknown) => void>()
 
     mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_zamestnanec') {
+        return { ID: 10, Meno: 'Ján', Priezvisko: 'Novák', Archivovany: 0, UvazokPercent: 100, DokladyCount: 0 }
+      }
       if (cmd === 'get_sport_child_profiles') return []
       if (cmd === 'get_sport_doklady') return []
       if (cmd === 'add_sport_doklad') return null
@@ -162,6 +168,9 @@ describe('SportDokladyAdd', () => {
 
   test('submit formats null dates properly for pending voucher', async () => {
     mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_zamestnanec') {
+        return { ID: 10, Meno: 'Ján', Priezvisko: 'Novák', Archivovany: 0, UvazokPercent: 100, DokladyCount: 0 }
+      }
       if (cmd === 'get_sport_child_profiles') return []
       if (cmd === 'get_sport_doklady') return []
       if (cmd === 'add_sport_doklad') return null
@@ -197,6 +206,9 @@ describe('SportDokladyAdd', () => {
     const year = new Date().getFullYear()
 
     mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_zamestnanec') {
+        return { ID: 10, Meno: 'Ján', Priezvisko: 'Novák', Archivovany: 0, UvazokPercent: 100, DokladyCount: 0 }
+      }
       if (cmd === 'get_sport_child_profiles') return []
       if (cmd === 'get_sport_doklady') return []
       if (cmd === 'add_sport_doklad') throw new Error('db fail')
@@ -222,5 +234,30 @@ describe('SportDokladyAdd', () => {
     await waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(1))
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }))
     expect(onSwitch).not.toHaveBeenCalled()
+  })
+
+  test('applies prorated 137,50 € annual limit and shows 50 % badge for part-time employee', async () => {
+    mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_zamestnanec') {
+        return { ID: 20, Meno: 'Anna', Priezvisko: 'Polovičná', Archivovany: 0, UvazokPercent: 50, DokladyCount: 0 }
+      }
+      if (cmd === 'get_sport_child_profiles') return []
+      if (cmd === 'get_sport_doklady') return []
+      throw new Error(`unexpected invoke ${cmd}`)
+    })
+
+    const year = new Date().getFullYear()
+    renderSportAdd(20)
+    expect(await screen.findByText('50 %')).toBeTruthy()
+    expect(screen.getByText(`Zostáva z limitu ${year}: 137,50 € (spoločný limit pre všetky deti)`)).toBeTruthy()
+
+    const sumaInput = document.getElementById('suma-input') as HTMLInputElement
+    const preplateneInput = document.getElementById('preplatene-input') as HTMLInputElement
+
+    fireEvent.focus(sumaInput)
+    fireEvent.change(sumaInput, { target: { value: '400' } })
+    await waitFor(() => expect(preplateneInput.value).toBe('137,50'))
+    expect(screen.getByText('Krátené na zostávajúci limit 137,50 € (55 % by bolo 220,00 €)')).toBeTruthy()
+    expect(screen.queryByText(/Zostáva z limitu/)).toBeNull()
   })
 })

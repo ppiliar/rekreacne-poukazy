@@ -425,3 +425,64 @@ test('Employees year selector, year propagation to Doklady, and Čakajúce filte
   await page.getByRole('button', { name: 'Zobraziť všetkých' }).click()
   await expect(page.locator('main tbody tr', { hasText: 'Čakajúci' })).toBeVisible()
 })
+
+test('part-time úväzok prorates annual cap to 137,50 € and warns on current-year recalculation when lowered', async ({ page }) => {
+  const year = new Date().getFullYear()
+  await page.goto('/')
+
+  // 1) Create a 50% part-time employee using the 50 % preset
+  await page.getByRole('button', { name: 'Pridať zamestnanca' }).click()
+  await page.getByLabel(/Meno/).fill('Anna')
+  await page.getByLabel(/Priezvisko/).fill('Polovičná')
+  await page.getByRole('button', { name: '50 %' }).click()
+  await expect(page.locator('.uvazok-limit-hint')).toContainText('137,50 €')
+  await page.getByRole('button', { name: 'Pridať' }).click()
+
+  // Employees table shows 50 % badge and prorated 137,50 € cap
+  const partRow = page.locator('main tbody tr', { hasText: 'Polovičná' })
+  await expect(partRow.locator('.uvazok-badge')).toHaveText('50 %')
+  await expect(partRow).toContainText('137,50 €')
+
+  // Open Rekreačné vouchers -> add 400 € approved voucher -> capped at 137,50 €
+  await partRow.getByRole('button', { name: 'Rekreačné doklady' }).click()
+  await expect(page.locator('main .uvazok-badge')).toHaveText('50 %')
+  await expect(page.locator('main .progress')).toContainText('0,00 / 137,50 €')
+
+  await page.getByRole('button', { name: 'Pridať doklad' }).click()
+  await expect(page.locator('main')).toContainText(`Zostáva z limitu ${year}: 137,50 €`)
+  await page.locator('#suma-input').fill('400')
+  await expect(page.locator('#preplatene-input')).toHaveValue('137,50')
+  await expect(page.locator('main')).toContainText('Krátené na zostávajúci limit 137,50 € (55 % by bolo 220,00 €)')
+  await page.locator('#datum-input').fill(`10.03.${year}`)
+  await selectOption(page, '#schvalene', 'Schválené')
+  await page.getByRole('button', { name: 'Pridať' }).click()
+
+  await expect(page.locator('main .progress')).toContainText('137,50 / 137,50 €')
+  await expect.poll(() => getDashboardValue(page, 'Celkovo preplatené (schválené):')).toBeCloseTo(137.5, 2)
+  await expect.poll(() => getDashboardValue(page, 'Možné preplatiť:')).toBeCloseTo(0, 2)
+
+  // 2) Create a 100% employee with 275 € approved payout, then lower úväzok to 50 % -> confirm recalculation
+  await page.getByRole('button', { name: 'Späť' }).click()
+  await addEmployee(page, 'Ján', 'Znížený')
+  const fullRow = page.locator('main tbody tr', { hasText: 'Znížený' })
+  await fullRow.getByRole('button', { name: 'Rekreačné doklady' }).click()
+  await page.getByRole('button', { name: 'Pridať doklad' }).click()
+  await page.locator('#suma-input').fill('500')
+  await page.locator('#datum-input').fill(`12.04.${year}`)
+  await selectOption(page, '#schvalene', 'Schválené')
+  await page.getByRole('button', { name: 'Pridať' }).click()
+  await expect.poll(() => getDashboardValue(page, 'Celkovo preplatené (schválené):')).toBeCloseTo(275, 2)
+
+  await page.getByRole('button', { name: 'Späť' }).click()
+  await page.locator('main tbody tr', { hasText: 'Znížený' }).getByRole('button', { name: 'Upraviť zamestnanca' }).click()
+  await page.getByRole('button', { name: '50 %' }).click()
+  await page.getByRole('button', { name: 'Uložiť' }).click()
+
+  const recalcDialog = page.getByRole('alertdialog')
+  await expect(recalcDialog).toContainText('275,00 € → 137,50 €')
+  await recalcDialog.getByRole('button', { name: 'Prepočítať' }).click()
+
+  const updatedRow = page.locator('main tbody tr', { hasText: 'Znížený' })
+  await expect(updatedRow.locator('.uvazok-badge')).toHaveText('50 %')
+  await expect(updatedRow).toContainText('137,50 €')
+})

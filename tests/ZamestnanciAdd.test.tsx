@@ -52,7 +52,35 @@ describe('ZamestnanciAdd', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pridať' }))
 
     await waitFor(() =>
-      expect(mockedInvoke).toHaveBeenCalledWith('add_zamestnanec', { meno: 'Ján', priezvisko: 'Novák' })
+      expect(mockedInvoke).toHaveBeenCalledWith('add_zamestnanec', {
+        meno: 'Ján',
+        priezvisko: 'Novák',
+        uvazokPercent: 100
+      })
+    )
+    expect(onSwitch).toHaveBeenCalledWith('Zamestnanci')
+  })
+
+  test('supports úväzok presets, live annual limit hint, and part-time submission', async () => {
+    mockedInvoke.mockResolvedValueOnce(null)
+    const onSwitch = vi.fn<(view: ViewName, data?: unknown) => void>()
+
+    renderAdd(onSwitch)
+    expect(screen.getByText('Ročný limit (rekreácia aj šport): 275,00 €')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '50 %' }))
+    expect(screen.getByText('Ročný limit (rekreácia aj šport): 137,50 €')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText(/Meno/), { target: { value: 'Anna' } })
+    fireEvent.change(screen.getByLabelText(/Priezvisko/), { target: { value: 'Polovičná' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Pridať' }))
+
+    await waitFor(() =>
+      expect(mockedInvoke).toHaveBeenCalledWith('add_zamestnanec', {
+        meno: 'Anna',
+        priezvisko: 'Polovičná',
+        uvazokPercent: 50
+      })
     )
     expect(onSwitch).toHaveBeenCalledWith('Zamestnanci')
   })

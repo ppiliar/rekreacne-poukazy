@@ -772,6 +772,94 @@ b {
   gap: 8px;
 }
 
+/* Part-time (úväzok) controls & badge */
+.uvazok-presets {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.uvazok-preset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface);
+  color: var(--ui-text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.uvazok-preset:hover:not(:disabled) {
+  background: var(--ui-surface-hover);
+  color: var(--ui-text);
+}
+
+.uvazok-preset:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
+}
+
+.uvazok-preset:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.uvazok-preset--active,
+.ui-btn.uvazok-preset--active {
+  background: var(--ui-primary-soft);
+  border-color: var(--ui-primary);
+  color: var(--ui-primary-soft-text);
+}
+
+.uvazok-preset--active:hover:not(:disabled),
+.ui-btn.uvazok-preset--active:not(:disabled):hover {
+  background: var(--ui-primary-soft);
+  border-color: var(--ui-primary-hover);
+  color: var(--ui-primary-soft-text);
+}
+
+:root[data-theme="dark"] .uvazok-preset--active,
+:root[data-theme="dark"] .ui-btn.uvazok-preset--active {
+  color: var(--ui-primary);
+}
+
+.uvazok-limit-hint {
+  color: var(--ui-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+
+.uvazok-limit-hint strong {
+  color: var(--ui-text);
+}
+
+.uvazok-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface-muted);
+  color: var(--ui-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
 .table {
   padding: 20px;
   background: var(--app-card-bg);

@@ -15,12 +15,13 @@ pub enum ImportRowStatus {
     Invalid,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPreviewRow {
     pub row_number: usize,
     pub meno: String,
     pub priezvisko: String,
+    pub uvazok_percent: f64,
     pub status: ImportRowStatus,
     pub reason: Option<String>,
 }
@@ -35,7 +36,7 @@ pub struct ImportSummary {
     pub invalid_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportFilePreview {
     pub file_name: String,
@@ -44,6 +45,7 @@ pub struct ImportFilePreview {
     pub headers: Vec<String>,
     pub detected_meno_col: Option<usize>,
     pub detected_priezvisko_col: Option<usize>,
+    pub detected_uvazok_col: Option<usize>,
     pub has_header_row: bool,
     pub total_rows: usize,
     pub rows: Vec<ImportPreviewRow>,
@@ -78,6 +80,14 @@ pub struct ParsedSheet {
     pub max_cols: usize,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportCandidateRow {
+    pub row_number: usize,
+    pub meno: String,
+    pub priezvisko: String,
+    pub uvazok_percent: Result<f64, ()>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ExtractedImport {
     pub file_name: String,
@@ -86,8 +96,9 @@ pub struct ExtractedImport {
     pub headers: Vec<String>,
     pub detected_meno_col: Option<usize>,
     pub detected_priezvisko_col: Option<usize>,
+    pub detected_uvazok_col: Option<usize>,
     pub has_header_row: bool,
-    pub pairs: Vec<(usize, String, String)>,
+    pub rows: Vec<ImportCandidateRow>,
 }
 
 /// Standard Windows-1250 (Central European / Slovak) decoding table for bytes 0x80..=0xFF.
@@ -287,16 +298,38 @@ fn is_priezvisko_header(normalized: &str) -> bool {
     )
 }
 
+fn is_uvazok_header(normalized: &str) -> bool {
+    matches!(
+        normalized,
+        "uvazok" | "uvazok (%)" | "uvazok %" | "workload" | "fte"
+    )
+}
+
+fn parse_uvazok_cell(raw: &str) -> Result<f64, ()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(100.0);
+    }
+    let numeric = trimmed.strip_suffix('%').unwrap_or(trimmed).trim();
+    if numeric.is_empty() {
+        return Err(());
+    }
+    let normalized = numeric.replace(',', ".");
+    let parsed = normalized.parse::<f64>().map_err(|_| ())?;
+    crate::db::Database::validate_uvazok_percent(parsed).map_err(|_| ())
+}
+
 fn detect_columns_from_first_row(
     raw_rows: &[(usize, Vec<String>)],
     max_cols: usize,
-) -> (bool, Option<usize>, Option<usize>) {
+) -> (bool, Option<usize>, Option<usize>, Option<usize>) {
     let Some((_, first_row)) = raw_rows.first() else {
-        return (false, None, None);
+        return (false, None, None, None);
     };
 
     let mut meno_col: Option<usize> = None;
     let mut priezvisko_col: Option<usize> = None;
+    let mut uvazok_col: Option<usize> = None;
 
     for (idx, cell) in first_row.iter().enumerate() {
         let norm = strip_diacritics_lower(cell);
@@ -304,17 +337,19 @@ fn detect_columns_from_first_row(
             meno_col = Some(idx);
         } else if priezvisko_col.is_none() && is_priezvisko_header(&norm) {
             priezvisko_col = Some(idx);
+        } else if uvazok_col.is_none() && is_uvazok_header(&norm) {
+            uvazok_col = Some(idx);
         }
     }
 
-    if meno_col.is_some() || priezvisko_col.is_some() {
-        (true, meno_col, priezvisko_col)
+    if meno_col.is_some() || priezvisko_col.is_some() || uvazok_col.is_some() {
+        (true, meno_col, priezvisko_col, uvazok_col)
     } else if max_cols >= 2 {
-        (false, Some(0), Some(1))
+        (false, Some(0), Some(1), None)
     } else if max_cols == 1 {
-        (false, Some(0), None)
+        (false, Some(0), None, None)
     } else {
-        (false, None, None)
+        (false, None, None, None)
     }
 }
 
@@ -437,7 +472,7 @@ pub fn parse_import_file(path: &Path, requested_sheet: Option<&str>) -> Result<P
 }
 
 pub fn extract_import_auto(parsed: ParsedSheet) -> Result<ExtractedImport, String> {
-    let (has_header_row, detected_meno_col, detected_priezvisko_col) =
+    let (has_header_row, detected_meno_col, detected_priezvisko_col, detected_uvazok_col) =
         detect_columns_from_first_row(&parsed.raw_rows, parsed.max_cols);
     let meno_col = detected_meno_col.unwrap_or(0);
     let priezvisko_col = detected_priezvisko_col.unwrap_or(1);
@@ -446,8 +481,9 @@ pub fn extract_import_auto(parsed: ParsedSheet) -> Result<ExtractedImport, Strin
         parsed,
         meno_col,
         priezvisko_col,
+        detected_uvazok_col,
         has_header_row,
-        Some((detected_meno_col, detected_priezvisko_col)),
+        Some((detected_meno_col, detected_priezvisko_col, detected_uvazok_col)),
     )
 }
 
@@ -455,23 +491,41 @@ pub fn extract_import_explicit(
     parsed: ParsedSheet,
     meno_col: usize,
     priezvisko_col: usize,
+    uvazok_col: Option<usize>,
     has_header_row: bool,
 ) -> Result<ExtractedImport, String> {
-    extract_import_with_mapping(parsed, meno_col, priezvisko_col, has_header_row, None)
+    let auto_detected = if has_header_row {
+        let (_, det_meno, det_priezvisko, det_uvazok) =
+            detect_columns_from_first_row(&parsed.raw_rows, parsed.max_cols);
+        Some((det_meno, det_priezvisko, det_uvazok))
+    } else {
+        None
+    };
+
+    extract_import_with_mapping(
+        parsed,
+        meno_col,
+        priezvisko_col,
+        uvazok_col,
+        has_header_row,
+        auto_detected,
+    )
 }
 
 fn extract_import_with_mapping(
     parsed: ParsedSheet,
     meno_col: usize,
     priezvisko_col: usize,
+    uvazok_col: Option<usize>,
     has_header_row: bool,
-    auto_detected: Option<(Option<usize>, Option<usize>)>,
+    auto_detected: Option<(Option<usize>, Option<usize>, Option<usize>)>,
 ) -> Result<ExtractedImport, String> {
-    let (detected_meno_col, detected_priezvisko_col) = match auto_detected {
+    let (detected_meno_col, detected_priezvisko_col, detected_uvazok_col) = match auto_detected {
         Some(cols) => cols,
         None => (
             (meno_col < parsed.max_cols).then_some(meno_col),
             (priezvisko_col < parsed.max_cols).then_some(priezvisko_col),
+            uvazok_col.filter(|&idx| idx < parsed.max_cols),
         ),
     };
 
@@ -488,12 +542,24 @@ fn extract_import_with_mapping(
         ));
     }
 
-    let pairs = data_slice
+    let rows = data_slice
         .iter()
         .map(|(row_number, cells)| {
             let meno = cells.get(meno_col).cloned().unwrap_or_default();
             let priezvisko = cells.get(priezvisko_col).cloned().unwrap_or_default();
-            (*row_number, meno, priezvisko)
+            let uvazok_percent = match uvazok_col {
+                Some(idx) => {
+                    let raw = cells.get(idx).map(String::as_str).unwrap_or("");
+                    parse_uvazok_cell(raw)
+                }
+                None => Ok(100.0),
+            };
+            ImportCandidateRow {
+                row_number: *row_number,
+                meno,
+                priezvisko,
+                uvazok_percent,
+            }
         })
         .collect();
 
@@ -504,8 +570,9 @@ fn extract_import_with_mapping(
         headers,
         detected_meno_col,
         detected_priezvisko_col,
+        detected_uvazok_col,
         has_header_row,
-        pairs,
+        rows,
     })
 }
 
@@ -643,9 +710,10 @@ pub fn generate_employees_template_xlsx() -> Vec<u8> {
 </styleSheet>"#;
 
     const SHARED_STRINGS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2" uniqueCount="2">
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="3" uniqueCount="3">
   <si><t>Meno</t></si>
   <si><t>Priezvisko</t></si>
+  <si><t>Úväzok (%)</t></si>
 </sst>"#;
 
     const SHEET1: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -653,11 +721,13 @@ pub fn generate_employees_template_xlsx() -> Vec<u8> {
   <cols>
     <col min="1" max="1" width="24" customWidth="1"/>
     <col min="2" max="2" width="28" customWidth="1"/>
+    <col min="3" max="3" width="16" customWidth="1"/>
   </cols>
   <sheetData>
     <row r="1">
       <c r="A1" t="s" s="1"><v>0</v></c>
       <c r="B1" t="s" s="1"><v>1</v></c>
+      <c r="C1" t="s" s="1"><v>2</v></c>
     </row>
   </sheetData>
 </worksheet>"#;
@@ -953,7 +1023,11 @@ mod import_tests {
             .collect();
         assert_eq!(
             rows,
-            vec![vec!["Meno".to_string(), "Priezvisko".to_string()]]
+            vec![vec![
+                "Meno".to_string(),
+                "Priezvisko".to_string(),
+                "Úväzok (%)".to_string(),
+            ]]
         );
 
         // Also round-trip via parse_import_file
@@ -966,8 +1040,9 @@ mod import_tests {
         assert!(extracted.has_header_row);
         assert_eq!(extracted.detected_meno_col, Some(0));
         assert_eq!(extracted.detected_priezvisko_col, Some(1));
-        assert_eq!(extracted.headers, vec!["Meno", "Priezvisko"]);
-        assert!(extracted.pairs.is_empty());
+        assert_eq!(extracted.detected_uvazok_col, Some(2));
+        assert_eq!(extracted.headers, vec!["Meno", "Priezvisko", "Úväzok (%)"]);
+        assert!(extracted.rows.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1046,9 +1121,15 @@ mod import_tests {
         assert!(extracted.has_header_row);
         assert_eq!(extracted.detected_meno_col, Some(0));
         assert_eq!(extracted.detected_priezvisko_col, Some(2));
+        assert_eq!(extracted.detected_uvazok_col, None);
         assert_eq!(
-            extracted.pairs,
-            vec![(3, "Ján".to_string(), "Novák".to_string())]
+            extracted.rows,
+            vec![ImportCandidateRow {
+                row_number: 3,
+                meno: "Ján".to_string(),
+                priezvisko: "Novák".to_string(),
+                uvazok_percent: Ok(100.0),
+            }]
         );
 
         // Second sheet has no header row -> defaults to cols (0, 1) with synthetic headers
@@ -1058,11 +1139,22 @@ mod import_tests {
         assert_eq!(extracted_second.headers, vec!["Stĺpec 1", "Stĺpec 2"]);
         assert_eq!(extracted_second.detected_meno_col, Some(0));
         assert_eq!(extracted_second.detected_priezvisko_col, Some(1));
+        assert_eq!(extracted_second.detected_uvazok_col, None);
         assert_eq!(
-            extracted_second.pairs,
+            extracted_second.rows,
             vec![
-                (1, "Eva".to_string(), "Kováčová".to_string()),
-                (2, "Peter".to_string(), "Šťastný".to_string()),
+                ImportCandidateRow {
+                    row_number: 1,
+                    meno: "Eva".to_string(),
+                    priezvisko: "Kováčová".to_string(),
+                    uvazok_percent: Ok(100.0),
+                },
+                ImportCandidateRow {
+                    row_number: 2,
+                    meno: "Peter".to_string(),
+                    priezvisko: "Šťastný".to_string(),
+                    uvazok_percent: Ok(100.0),
+                },
             ]
         );
 
@@ -1084,11 +1176,22 @@ mod import_tests {
         assert_eq!(parsed.sheet_names, vec!["CSV"]);
         let extracted = extract_import_auto(parsed).unwrap();
         assert!(extracted.has_header_row);
+        assert_eq!(extracted.detected_uvazok_col, None);
         assert_eq!(
-            extracted.pairs,
+            extracted.rows,
             vec![
-                (2, "Ján \"Janko\"".to_string(), "Novák".to_string()),
-                (4, "Mária".to_string(), "Čierna".to_string()),
+                ImportCandidateRow {
+                    row_number: 2,
+                    meno: "Ján \"Janko\"".to_string(),
+                    priezvisko: "Novák".to_string(),
+                    uvazok_percent: Ok(100.0),
+                },
+                ImportCandidateRow {
+                    row_number: 4,
+                    meno: "Mária".to_string(),
+                    priezvisko: "Čierna".to_string(),
+                    uvazok_percent: Ok(100.0),
+                },
             ]
         );
 
@@ -1105,8 +1208,13 @@ mod import_tests {
         assert_eq!(extracted_comma.detected_meno_col, Some(1));
         assert_eq!(extracted_comma.detected_priezvisko_col, Some(0));
         assert_eq!(
-            extracted_comma.pairs,
-            vec![(2, "Peter".to_string(), "Hronec, Jr.".to_string())]
+            extracted_comma.rows,
+            vec![ImportCandidateRow {
+                row_number: 2,
+                meno: "Peter".to_string(),
+                priezvisko: "Hronec, Jr.".to_string(),
+                uvazok_percent: Ok(100.0),
+            }]
         );
 
         // 3) Tab-delimited headerless
@@ -1117,10 +1225,20 @@ mod import_tests {
         assert!(!extracted_tab.has_header_row);
         assert_eq!(extracted_tab.headers, vec!["Stĺpec 1", "Stĺpec 2"]);
         assert_eq!(
-            extracted_tab.pairs,
+            extracted_tab.rows,
             vec![
-                (1, "Anna".to_string(), "Kováčová".to_string()),
-                (2, "Lukáš".to_string(), "Žiak".to_string()),
+                ImportCandidateRow {
+                    row_number: 1,
+                    meno: "Anna".to_string(),
+                    priezvisko: "Kováčová".to_string(),
+                    uvazok_percent: Ok(100.0),
+                },
+                ImportCandidateRow {
+                    row_number: 2,
+                    meno: "Lukáš".to_string(),
+                    priezvisko: "Žiak".to_string(),
+                    uvazok_percent: Ok(100.0),
+                },
             ]
         );
 
@@ -1139,10 +1257,20 @@ mod import_tests {
             extract_import_auto(parse_import_file(&cp1250_csv, None).unwrap()).unwrap();
         assert!(extracted_cp.has_header_row);
         assert_eq!(
-            extracted_cp.pairs,
+            extracted_cp.rows,
             vec![
-                (2, "Ľuboš".to_string(), "Šťastný".to_string()),
-                (3, "Žofia".to_string(), "Čierny".to_string()),
+                ImportCandidateRow {
+                    row_number: 2,
+                    meno: "Ľuboš".to_string(),
+                    priezvisko: "Šťastný".to_string(),
+                    uvazok_percent: Ok(100.0),
+                },
+                ImportCandidateRow {
+                    row_number: 3,
+                    meno: "Žofia".to_string(),
+                    priezvisko: "Čierny".to_string(),
+                    uvazok_percent: Ok(100.0),
+                },
             ]
         );
 
@@ -1150,6 +1278,66 @@ mod import_tests {
         let bad_ext = dir.join("notes.txt");
         std::fs::write(&bad_ext, b"hello").unwrap();
         assert!(parse_import_file(&bad_ext, None).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn csv_import_detects_and_parses_optional_uvazok_column() {
+        let dir = create_temp_dir("csv-uvazok");
+        let path = dir.join("uvazok.csv");
+        std::fs::write(
+            &path,
+            concat!(
+                "Meno;Priezvisko;Úväzok (%)\n",
+                "Anna;Polovičná;50\n",
+                "Boris;Percento;50%\n",
+                "Cyril;Desatinná;50,5\n",
+                "Dana;Medzera;50.5 %\n",
+                "Eva;Prázdna;\n",
+                "Filip;Nula;0\n",
+                "Greta;Záporná;-10\n",
+                "Hugo;Viac;150\n",
+                "Ivan;Text;abc\n",
+            ),
+        )
+        .unwrap();
+
+        let extracted = extract_import_auto(parse_import_file(&path, None).unwrap()).unwrap();
+        assert!(extracted.has_header_row);
+        assert_eq!(extracted.detected_meno_col, Some(0));
+        assert_eq!(extracted.detected_priezvisko_col, Some(1));
+        assert_eq!(extracted.detected_uvazok_col, Some(2));
+        assert_eq!(extracted.rows.len(), 9);
+
+        assert_eq!(extracted.rows[0].uvazok_percent, Ok(50.0));
+        assert_eq!(extracted.rows[1].uvazok_percent, Ok(50.0));
+        assert_eq!(extracted.rows[2].uvazok_percent, Ok(50.5));
+        assert_eq!(extracted.rows[3].uvazok_percent, Ok(50.5));
+        assert_eq!(extracted.rows[4].uvazok_percent, Ok(100.0));
+        assert_eq!(extracted.rows[5].uvazok_percent, Err(()));
+        assert_eq!(extracted.rows[6].uvazok_percent, Err(()));
+        assert_eq!(extracted.rows[7].uvazok_percent, Err(()));
+        assert_eq!(extracted.rows[8].uvazok_percent, Err(()));
+
+        // English FTE header auto-detection
+        let fte_path = dir.join("fte.csv");
+        std::fs::write(&fte_path, "First Name,Last Name,FTE\nJane,Doe,75%\n").unwrap();
+        let fte_extracted =
+            extract_import_auto(parse_import_file(&fte_path, None).unwrap()).unwrap();
+        assert_eq!(fte_extracted.detected_uvazok_col, Some(2));
+        assert_eq!(fte_extracted.rows[0].uvazok_percent, Ok(75.0));
+
+        // Explicit preview with uvazok_col=None (e.g., after switching from a 2-column sheet
+        // to a 3-column sheet) still reports freshly detected detected_uvazok_col from headers,
+        // while extracting rows using the caller's explicit mapping.
+        let explicit_switched =
+            extract_import_explicit(parse_import_file(&path, None).unwrap(), 0, 1, None, true)
+                .unwrap();
+        assert_eq!(explicit_switched.detected_meno_col, Some(0));
+        assert_eq!(explicit_switched.detected_priezvisko_col, Some(1));
+        assert_eq!(explicit_switched.detected_uvazok_col, Some(2));
+        assert_eq!(explicit_switched.rows[0].uvazok_percent, Ok(100.0));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -21,7 +21,14 @@ import { UiTag } from './ui/UiTag'
 import { UiTooltip } from './ui/UiTooltip'
 import { confirmService } from '../utils/confirm'
 import { formatDate, formatDateDisplay, parseDate } from '../utils/dateFormat'
-import { MAX_PREPLATENIE, MAX_PREPLATENIE_CENTS, fromCents, toCents } from '../utils/money'
+import {
+  computeAnnualLimit,
+  computeAnnualLimitCents,
+  formatUvazokPercent,
+  fromCents,
+  normalizeUvazokPercent,
+  toCents
+} from '../utils/money'
 import { formatDecimal } from '../utils/numberFormat'
 import { pluralizeSk } from '../utils/text'
 import { toastService } from '../utils/toast'
@@ -275,18 +282,12 @@ export function Doklady({ compData, onSwitch }: DokladyProps) {
     }
   }, [tableData])
 
-  const moznePrep = useMemo(() => {
-    const remainingCents = Math.max(0, MAX_PREPLATENIE_CENTS - toCents(celkPrep))
-    return formatDecimal(fromCents(remainingCents))
-  }, [celkPrep])
-
-  const percent = useMemo(() => {
-    const prepCents = toCents(celkPrep)
-    const pct = Math.floor((prepCents / MAX_PREPLATENIE_CENTS) * 100)
-    return Math.min(100, Math.max(0, pct))
-  }, [celkPrep])
-
-  const maxPreplatenieFormatted = useMemo(() => formatDecimal(MAX_PREPLATENIE), [])
+  const employeeUvazok = normalizeUvazokPercent(zamestnanec.UvazokPercent)
+  const annualLimitCents = computeAnnualLimitCents(employeeUvazok)
+  const annualLimit = computeAnnualLimit(employeeUvazok)
+  const moznePrep = formatDecimal(fromCents(Math.max(0, annualLimitCents - toCents(celkPrep))))
+  const percent = Math.min(100, Math.max(0, Math.floor((toCents(celkPrep) / annualLimitCents) * 100)))
+  const maxPreplatenieFormatted = formatDecimal(annualLimit)
   const isArchived = Number(zamestnanec?.Archivovany ?? 0) === 1
 
   const restoreEmployee = async () => {
@@ -618,6 +619,11 @@ export function Doklady({ compData, onSwitch }: DokladyProps) {
               <h1 className="employee-name">
                 {zamestnanec.Meno} {zamestnanec.Priezvisko}
               </h1>
+              {employeeUvazok < 100 && (
+                <span className="uvazok-badge" title={`Úväzok: ${formatUvazokPercent(employeeUvazok)}`}>
+                  {formatUvazokPercent(employeeUvazok)}
+                </span>
+              )}
               <span className="page-badge badge-rekreacia">
                 <FileTextIcon className="badge-icon" /> Rekreačné
               </span>
@@ -740,6 +746,7 @@ export function Doklady({ compData, onSwitch }: DokladyProps) {
           <div className="print-meta">
             <div>
               <strong>Zamestnanec:</strong> {zamestnanec.Meno} {zamestnanec.Priezvisko}
+              {employeeUvazok < 100 ? ` (úväzok ${formatUvazokPercent(employeeUvazok)})` : ''}
             </div>
             <div>
               <strong>Rok:</strong> {rok}

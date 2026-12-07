@@ -27,7 +27,7 @@ import { UiTag } from './ui/UiTag'
 import { UiTooltip } from './ui/UiTooltip'
 import type { EmployeeFilter, Rok, ViewName, Zamestnanec } from '../types/models'
 import { confirmService } from '../utils/confirm'
-import { MAX_PREPLATENIE } from '../utils/money'
+import { computeAnnualLimit, formatUvazokPercent, normalizeUvazokPercent } from '../utils/money'
 import { formatDecimal } from '../utils/numberFormat'
 import { normalizeForSearch, pluralizeSk } from '../utils/text'
 import { toastService } from '../utils/toast'
@@ -522,14 +522,22 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         label: 'Priezvisko',
         sortable: true,
         minWidth: '170px',
-        render: data => (
-          <div className="surname-cell">
-            <span>{data.Priezvisko}</span>
-            {employeeFilter === 'all' && Number(data.Archivovany ?? 0) !== 0 && (
-              <UiTag value="Archivovaný" severity="warn" />
-            )}
-          </div>
-        )
+        render: data => {
+          const normalizedUvazok = normalizeUvazokPercent(data.UvazokPercent)
+          return (
+            <div className="surname-cell">
+              <span>{data.Priezvisko}</span>
+              {normalizedUvazok < 100 && (
+                <span className="uvazok-badge" title={`Úväzok: ${formatUvazokPercent(normalizedUvazok)}`}>
+                  {formatUvazokPercent(normalizedUvazok)}
+                </span>
+              )}
+              {employeeFilter === 'all' && Number(data.Archivovany ?? 0) !== 0 && (
+                <UiTag value="Archivovaný" severity="warn" />
+              )}
+            </div>
+          )
+        }
       },
       {
         key: 'cerpanie',
@@ -538,10 +546,11 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
         sortValue: row => (row.RekrePreplateneRok ?? 0) + (row.SportPreplateneRok ?? 0),
         minWidth: '210px',
         render: data => {
+          const annualLimit = computeAnnualLimit(data.UvazokPercent)
           const rekreUsed = Number(data.RekrePreplateneRok ?? 0)
           const sportUsed = Number(data.SportPreplateneRok ?? 0)
-          const rekreRem = Math.max(0, MAX_PREPLATENIE - rekreUsed)
-          const sportRem = Math.max(0, MAX_PREPLATENIE - sportUsed)
+          const rekreRem = Math.max(0, annualLimit - rekreUsed)
+          const sportRem = Math.max(0, annualLimit - sportUsed)
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '12px' }}>
               <span
@@ -550,7 +559,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
               >
                 <span style={{ color: 'var(--ui-text-muted)' }}>Rekr.: </span>
                 <strong>{formatDecimal(rekreUsed)} €</strong>
-                <span style={{ color: 'var(--ui-text-muted)' }}> / {formatDecimal(MAX_PREPLATENIE)} €</span>
+                <span style={{ color: 'var(--ui-text-muted)' }}> / {formatDecimal(annualLimit)} €</span>
               </span>
               <span
                 className="table-num"
@@ -558,7 +567,7 @@ export function Zamestnanci({ onSwitch }: ViewProps) {
               >
                 <span style={{ color: 'var(--ui-text-muted)' }}>Šport: </span>
                 <strong>{formatDecimal(sportUsed)} €</strong>
-                <span style={{ color: 'var(--ui-text-muted)' }}> / {formatDecimal(MAX_PREPLATENIE)} €</span>
+                <span style={{ color: 'var(--ui-text-muted)' }}> / {formatDecimal(annualLimit)} €</span>
               </span>
             </div>
           )

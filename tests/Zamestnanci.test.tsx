@@ -152,8 +152,10 @@ describe('Zamestnanci', () => {
     expect(screen.getByText('55,00 €')).toBeTruthy()
     expect(screen.getByText('2 čak.')).toBeTruthy()
 
-    // Novák shows year count 3 (not all-time 5) without muted sub-label
+    // Novák shows year count 3 (not all-time 5) without muted sub-label, full-time has no úväzok badge
     const novakRow = screen.getByText('Novák').closest('tr')!
+    expect(novakRow.querySelector('.uvazok-badge')).toBeNull()
+    expect(within(novakRow).getAllByText(/275,00 €/).length).toBeGreaterThanOrEqual(2)
     expect(within(novakRow).getByText('3')).toBeTruthy()
     expect(within(novakRow).queryByText('5')).toBeNull()
     expect(within(novakRow).queryByText(/celkom/)).toBeNull()
@@ -493,6 +495,46 @@ describe('Zamestnanci', () => {
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ severity: 'success' }))
   })
 
+  test('renders subtle úväzok badge and prorated annual cap only for part-time employees', async () => {
+    setupBackendMock({
+      zamestnanci: [
+        {
+          ID: 1,
+          Meno: 'Ján',
+          Priezvisko: 'Plný',
+          Archivovany: 0,
+          UvazokPercent: 100,
+          DokladyCount: 0,
+          DokladyCountRok: 0,
+          RekrePreplateneRok: 0,
+          SportPreplateneRok: 0
+        },
+        {
+          ID: 2,
+          Meno: 'Anna',
+          Priezvisko: 'Polovičná',
+          Archivovany: 0,
+          UvazokPercent: 50,
+          DokladyCount: 1,
+          DokladyCountRok: 1,
+          RekrePreplateneRok: 100,
+          SportPreplateneRok: 0
+        }
+      ]
+    })
+
+    renderZamestnanci()
+    expect(await screen.findByText('Polovičná')).toBeTruthy()
+
+    const fullRow = screen.getByText('Plný').closest('tr')!
+    expect(fullRow.querySelector('.uvazok-badge')).toBeNull()
+    expect(within(fullRow).getAllByText(/275,00 €/).length).toBeGreaterThanOrEqual(2)
+
+    const partRow = screen.getByText('Polovičná').closest('tr')!
+    expect(partRow.querySelector('.uvazok-badge')?.textContent).toBe('50 %')
+    expect(within(partRow).getAllByText(/137,50 €/).length).toBeGreaterThanOrEqual(2)
+  })
+
   test('Importovať button opens EmployeeImportDialog and reloads employees after commit', async () => {
     setupBackendMock({
       zamestnanci: [{ ID: 1, Meno: 'Ján', Priezvisko: 'Novák', Archivovany: 0, DokladyCount: 0 }],
@@ -504,9 +546,10 @@ describe('Zamestnanci', () => {
           headers: ['Meno', 'Priezvisko'],
           detectedMenoCol: 0,
           detectedPriezviskoCol: 1,
+          detectedUvazokCol: null,
           hasHeaderRow: true,
           totalRows: 1,
-          rows: [{ rowNumber: 2, meno: 'Mária', priezvisko: 'Kováčová', status: 'valid', reason: null }],
+          rows: [{ rowNumber: 2, meno: 'Mária', priezvisko: 'Kováčová', uvazokPercent: 100, status: 'valid', reason: null }],
           summary: {
             validCount: 1,
             duplicateActiveCount: 0,

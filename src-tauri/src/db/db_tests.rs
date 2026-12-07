@@ -82,7 +82,7 @@ fn insert_raw_sport_doklad(
 fn employee_crud_trimming_duplicates_archive_readonly_and_safe_delete() {
     let db = test_db();
 
-    db.add_zamestnanec("  Ján ", " Novák  ").unwrap();
+    db.add_zamestnanec("  Ján ", " Novák  ", None).unwrap();
     let list = db.get_zamestnanci(Some(2025)).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].meno, "Ján");
@@ -95,7 +95,7 @@ fn employee_crud_trimming_duplicates_archive_readonly_and_safe_delete() {
     let zam_id = list[0].id;
 
     // Case-insensitive & trimmed duplicate check
-    let dup_err = db.add_zamestnanec("ján", "novák").unwrap_err();
+    let dup_err = db.add_zamestnanec("ján", "novák", None).unwrap_err();
     assert!(matches!(dup_err, DbError::AlreadyExists));
     assert_eq!(
         dup_err.to_string(),
@@ -104,12 +104,12 @@ fn employee_crud_trimming_duplicates_archive_readonly_and_safe_delete() {
 
     // Empty name validation
     assert!(matches!(
-        db.add_zamestnanec("   ", "Test").unwrap_err(),
+        db.add_zamestnanec("   ", "Test", None).unwrap_err(),
         DbError::Validation(_)
     ));
 
     // Add second employee and test edit duplicate prevention + empty delete
-    db.add_zamestnanec("Peter", "Hronec").unwrap();
+    db.add_zamestnanec("Peter", "Hronec", None).unwrap();
     let second_id = db
         .get_zamestnanci(None)
         .unwrap()
@@ -119,7 +119,7 @@ fn employee_crud_trimming_duplicates_archive_readonly_and_safe_delete() {
         .id;
 
     assert!(matches!(
-        db.edit_zamestnanec(second_id, "JÁN", "NOVÁK").unwrap_err(),
+        db.edit_zamestnanec(second_id, "JÁN", "NOVÁK", None).unwrap_err(),
         DbError::AlreadyExists
     ));
 
@@ -131,13 +131,13 @@ fn employee_crud_trimming_duplicates_archive_readonly_and_safe_delete() {
     ));
 
     // Editing own name succeeds
-    db.edit_zamestnanec(zam_id, "Ján", "Novák-Updated").unwrap();
+    db.edit_zamestnanec(zam_id, "Ján", "Novák-Updated", None).unwrap();
     let fetched = db.get_zamestnanec(zam_id).unwrap();
     assert_eq!(fetched.priezvisko, "Novák-Updated");
 
     // Edit/archive/restore/remove missing ID returns NotFound
     assert!(matches!(
-        db.edit_zamestnanec(9999, "A", "B").unwrap_err(),
+        db.edit_zamestnanec(9999, "A", "B", None).unwrap_err(),
         DbError::NotFound
     ));
     assert!(matches!(
@@ -270,7 +270,7 @@ fn employee_crud_trimming_duplicates_archive_readonly_and_safe_delete() {
         expected_archived_msg
     );
 
-    let archived_dup_err = db.add_zamestnanec("ján", "novák-updated").unwrap_err();
+    let archived_dup_err = db.add_zamestnanec("ján", "novák-updated", None).unwrap_err();
     assert!(matches!(archived_dup_err, DbError::ArchivedExists));
     assert_eq!(
         archived_dup_err.to_string(),
@@ -288,7 +288,7 @@ fn employee_crud_trimming_duplicates_archive_readonly_and_safe_delete() {
 #[test]
 fn doklady_crud_null_datum_exact_cents_and_cap_enforcement() {
     let db = test_db();
-    db.add_zamestnanec("Eva", "Testová").unwrap();
+    db.add_zamestnanec("Eva", "Testová", None).unwrap();
     let zam_id = db.get_zamestnanci(None).unwrap()[0].id;
 
     // Approved voucher requires valid date matching rok
@@ -369,7 +369,7 @@ fn doklady_crud_null_datum_exact_cents_and_cap_enforcement() {
 #[test]
 fn doklady_rejects_invalid_inputs_and_missing_employee() {
     let db = test_db();
-    db.add_zamestnanec("Marek", "Valid").unwrap();
+    db.add_zamestnanec("Marek", "Valid", None).unwrap();
     let zam_id = db.get_zamestnanci(None).unwrap()[0].id;
 
     assert!(db.add_doklad(f64::NAN, "-", "Čakajúce", "", 2025, zam_id).is_err());
@@ -406,7 +406,7 @@ fn doklady_rejects_invalid_inputs_and_missing_employee() {
 #[test]
 fn sport_doklady_crud_normalization_validation_and_cap() {
     let db = test_db();
-    db.add_zamestnanec("Lucia", "Športová").unwrap();
+    db.add_zamestnanec("Lucia", "Športová", None).unwrap();
     let zam_id = db.get_zamestnanci(None).unwrap()[0].id;
 
     // Approved sport voucher requires valid date in matching year
@@ -595,7 +595,7 @@ fn sport_doklady_crud_normalization_validation_and_cap() {
 #[test]
 fn recalculate_year_preview_and_apply_updates_capped_approved_and_pending() {
     let db = test_db();
-    db.add_zamestnanec("Katarína", "Prepočtová").unwrap();
+    db.add_zamestnanec("Katarína", "Prepočtová", None).unwrap();
     let zam_id = db.get_zamestnanci(None).unwrap()[0].id;
 
     // Voucher 1: 400 -> 220 (approved)
@@ -704,7 +704,7 @@ fn reports_use_integer_cents_slovak_collation_strict_dates_and_excluded_count() 
         ("Peter", "Ábel"),
         ("Boris", "Adams"),
     ] {
-        db.add_zamestnanec(meno, priezvisko).unwrap();
+        db.add_zamestnanec(meno, priezvisko, None).unwrap();
     }
 
     let employees = db.get_zamestnanci(Some(2025)).unwrap();
@@ -858,7 +858,7 @@ fn reports_use_integer_cents_slovak_collation_strict_dates_and_excluded_count() 
 #[test]
 fn zamestnanci_summary_fields_and_sport_child_profiles() {
     let db = test_db();
-    db.add_zamestnanec("Mária", "Profilová").unwrap();
+    db.add_zamestnanec("Mária", "Profilová", None).unwrap();
     let zam_id = db.get_zamestnanci(Some(2025)).unwrap()[0].id;
 
     db.add_doklad(100.0, "2025-05-01", "Schválené", "", 2025, zam_id)
@@ -1221,7 +1221,7 @@ fn daily_backup_skips_empty_db_creates_once_per_day_and_prunes_by_filename() {
         assert!(
             !backup_dir.exists() || list_files_with_prefix(&backup_dir, "rekredb-auto-").is_empty()
         );
-        db.add_zamestnanec("Mária", "Denná").unwrap();
+        db.add_zamestnanec("Mária", "Denná", None).unwrap();
     }
 
     // 2) Re-opening populated DB creates today's daily backup.
@@ -1263,7 +1263,7 @@ fn export_backup_creates_standalone_db_overwrites_and_rejects_active_db() {
     let export_path = temp_dir.join("exports").join("manual.db");
 
     let db = Database::new(db_path.clone()).unwrap();
-    db.add_zamestnanec("Peter", "Export").unwrap();
+    db.add_zamestnanec("Peter", "Export", None).unwrap();
     let zam_id = db.get_zamestnanci(None).unwrap()[0].id;
     db.add_doklad(150.0, "2025-05-01", "Schválené", "export", 2025, zam_id)
         .unwrap();
@@ -1281,7 +1281,7 @@ fn export_backup_creates_standalone_db_overwrites_and_rejects_active_db() {
         assert_eq!(count, 1);
     }
 
-    db.add_zamestnanec("Jana", "Druhá").unwrap();
+    db.add_zamestnanec("Jana", "Druhá", None).unwrap();
     db.export_backup(&export_path).unwrap();
     {
         let exported_conn = Connection::open(&export_path).unwrap();
@@ -1302,7 +1302,7 @@ fn restore_backup_validates_schema_fk_version_wal_and_upgrades_v1_safely() {
     let backup_dir = temp_dir.join("backups");
 
     let db = Database::new(db_path.clone()).unwrap();
-    db.add_zamestnanec("Aktuálny", "Používateľ").unwrap();
+    db.add_zamestnanec("Aktuálny", "Používateľ", None).unwrap();
 
     // 1) Reject invalid non-SQLite file
     let invalid_file = temp_dir.join("invalid.db");
@@ -1423,8 +1423,8 @@ fn restore_backup_validates_schema_fk_version_wal_and_upgrades_v1_safely() {
 #[test]
 fn classify_and_import_zamestnanci_handles_duplicates_archived_invalid_and_commits_atomically() {
     let db = test_db();
-    db.add_zamestnanec("Ján", "Aktívny").unwrap();
-    db.add_zamestnanec("Mária", "Archivovaná").unwrap();
+    db.add_zamestnanec("Ján", "Aktívny", None).unwrap();
+    db.add_zamestnanec("Mária", "Archivovaná", None).unwrap();
     let archived_id = db
         .get_zamestnanci(None)
         .unwrap()
@@ -1435,27 +1435,74 @@ fn classify_and_import_zamestnanci_handles_duplicates_archived_invalid_and_commi
     db.archive_zamestnanec(archived_id).unwrap();
 
     let raw_rows = vec![
-        (2, "  Peter ".to_string(), " Nový  ".to_string()),
-        (3, "ján".to_string(), "AKTÍVNY".to_string()),
-        (4, "mária".to_string(), "archivovaná".to_string()),
-        (5, "peter".to_string(), "nový".to_string()),
-        (6, "   ".to_string(), "BezMena".to_string()),
-        (7, "BezPriezviska".to_string(), "".to_string()),
-        (8, "  ".to_string(), " ".to_string()),
-        (9, "Eva".to_string(), "Čierna".to_string()),
+        ImportCandidateRow {
+            row_number: 2,
+            meno: "  Peter ".to_string(),
+            priezvisko: " Nový  ".to_string(),
+            uvazok_percent: Ok(50.0),
+        },
+        ImportCandidateRow {
+            row_number: 3,
+            meno: "ján".to_string(),
+            priezvisko: "AKTÍVNY".to_string(),
+            uvazok_percent: Ok(100.0),
+        },
+        ImportCandidateRow {
+            row_number: 4,
+            meno: "mária".to_string(),
+            priezvisko: "archivovaná".to_string(),
+            uvazok_percent: Ok(100.0),
+        },
+        ImportCandidateRow {
+            row_number: 5,
+            meno: "peter".to_string(),
+            priezvisko: "nový".to_string(),
+            uvazok_percent: Ok(100.0),
+        },
+        ImportCandidateRow {
+            row_number: 6,
+            meno: "   ".to_string(),
+            priezvisko: "BezMena".to_string(),
+            uvazok_percent: Ok(100.0),
+        },
+        ImportCandidateRow {
+            row_number: 7,
+            meno: "BezPriezviska".to_string(),
+            priezvisko: "".to_string(),
+            uvazok_percent: Ok(100.0),
+        },
+        ImportCandidateRow {
+            row_number: 8,
+            meno: "  ".to_string(),
+            priezvisko: " ".to_string(),
+            uvazok_percent: Ok(100.0),
+        },
+        ImportCandidateRow {
+            row_number: 9,
+            meno: "Zlý".to_string(),
+            priezvisko: "Úväzok".to_string(),
+            uvazok_percent: Err(()),
+        },
+        ImportCandidateRow {
+            row_number: 10,
+            meno: "Eva".to_string(),
+            priezvisko: "Čierna".to_string(),
+            uvazok_percent: Ok(33.33),
+        },
     ];
 
     let (preview_rows, summary) = db.classify_employee_import(raw_rows.clone()).unwrap();
-    assert_eq!(preview_rows.len(), 8);
+    assert_eq!(preview_rows.len(), 9);
     assert_eq!(summary.valid_count, 2);
     assert_eq!(summary.duplicate_active_count, 1);
     assert_eq!(summary.duplicate_archived_count, 1);
     assert_eq!(summary.duplicate_in_file_count, 1);
-    assert_eq!(summary.invalid_count, 3);
+    assert_eq!(summary.invalid_count, 4);
 
     assert_eq!(preview_rows[0].status, ImportRowStatus::Valid);
     assert_eq!(preview_rows[0].meno, "Peter");
     assert_eq!(preview_rows[0].priezvisko, "Nový");
+    assert!(approx_eq(preview_rows[0].uvazok_percent, 50.0));
     assert_eq!(preview_rows[0].reason, None);
 
     assert_eq!(preview_rows[1].status, ImportRowStatus::DuplicateActive);
@@ -1488,23 +1535,38 @@ fn classify_and_import_zamestnanci_handles_duplicates_archived_invalid_and_commi
         Some("Chýba meno a priezvisko")
     );
 
-    assert_eq!(preview_rows[7].status, ImportRowStatus::Valid);
+    assert_eq!(preview_rows[7].status, ImportRowStatus::Invalid);
+    assert_eq!(
+        preview_rows[7].reason.as_deref(),
+        Some("Neplatný úväzok (povolené 0,01 – 100 %)")
+    );
+
+    assert_eq!(preview_rows[8].status, ImportRowStatus::Valid);
+    assert!(approx_eq(preview_rows[8].uvazok_percent, 33.33));
 
     // Preview must not have mutated DB
     assert_eq!(db.get_zamestnanci(None).unwrap().len(), 2);
 
-    // Commit imports only the 2 valid rows
+    // Commit imports only the 2 valid rows with their UvazokPercent values
     let commit = db.import_zamestnanci(raw_rows.clone()).unwrap();
     assert_eq!(commit.imported_count, 2);
     assert_eq!(commit.skipped_duplicate_active, 1);
     assert_eq!(commit.skipped_duplicate_archived, 1);
     assert_eq!(commit.skipped_duplicate_in_file, 1);
-    assert_eq!(commit.skipped_invalid, 3);
+    assert_eq!(commit.skipped_invalid, 4);
 
     let all = db.get_zamestnanci(None).unwrap();
     assert_eq!(all.len(), 4);
-    assert!(all.iter().any(|z| z.meno == "Peter" && z.priezvisko == "Nový"));
-    assert!(all.iter().any(|z| z.meno == "Eva" && z.priezvisko == "Čierna"));
+    let peter = all
+        .iter()
+        .find(|z| z.meno == "Peter" && z.priezvisko == "Nový")
+        .unwrap();
+    assert!(approx_eq(peter.uvazok_percent, 50.0));
+    let eva = all
+        .iter()
+        .find(|z| z.meno == "Eva" && z.priezvisko == "Čierna")
+        .unwrap();
+    assert!(approx_eq(eva.uvazok_percent, 33.33));
 
     // Re-committing same rows imports 0 (now classified as duplicate_active)
     let second_commit = db.import_zamestnanci(raw_rows).unwrap();
@@ -1512,5 +1574,200 @@ fn classify_and_import_zamestnanci_handles_duplicates_archived_invalid_and_commi
     assert_eq!(second_commit.skipped_duplicate_active, 4);
     assert_eq!(second_commit.skipped_duplicate_archived, 1);
     assert_eq!(second_commit.skipped_duplicate_in_file, 0);
-    assert_eq!(second_commit.skipped_invalid, 3);
+    assert_eq!(second_commit.skipped_invalid, 4);
+}
+
+#[test]
+fn uvazok_validation_ceiling_rounding_and_part_time_capping_and_recalculation() {
+    // Ceiling rounding to nearest eurocent per Slovak Labor Code § 152a / § 152b
+    assert_eq!(Database::annual_limit_cents_for_uvazok(100.0), 27_500);
+    assert_eq!(Database::annual_limit_cents_for_uvazok(75.0), 20_625);
+    assert_eq!(Database::annual_limit_cents_for_uvazok(50.0), 13_750);
+    assert_eq!(Database::annual_limit_cents_for_uvazok(33.33), 9_166);
+
+    // Validation bounds
+    assert!(approx_eq(
+        Database::validate_uvazok_percent(100.0).unwrap(),
+        100.0
+    ));
+    assert!(approx_eq(
+        Database::validate_uvazok_percent(0.01).unwrap(),
+        0.01
+    ));
+    assert!(approx_eq(
+        Database::validate_uvazok_percent(33.334).unwrap(),
+        33.33
+    ));
+    assert!(Database::validate_uvazok_percent(0.0).is_err());
+    assert!(Database::validate_uvazok_percent(0.004).is_err());
+    assert!(Database::validate_uvazok_percent(-10.0).is_err());
+    assert!(Database::validate_uvazok_percent(100.01).is_err());
+    assert!(Database::validate_uvazok_percent(f64::NAN).is_err());
+    assert!(Database::validate_uvazok_percent(f64::INFINITY).is_err());
+
+    let db = test_db();
+    db.add_zamestnanec("Anna", "Skrátená", Some(50.0)).unwrap();
+    let zam = &db.get_zamestnanci(Some(2025)).unwrap()[0];
+    assert!(approx_eq(zam.uvazok_percent, 50.0));
+    let zam_id = zam.id;
+
+    // Editing without uvazok_percent preserves existing 50.0%
+    db.edit_zamestnanec(zam_id, "Anna", "Skrátená-Nová", None)
+        .unwrap();
+    assert!(approx_eq(
+        db.get_zamestnanec(zam_id).unwrap().uvazok_percent,
+        50.0
+    ));
+
+    // €400 approved doklad & sport doklad each cap at 137.50 (50% of 275.00)
+    db.add_doklad(400.0, "2025-05-01", "Schválené", "d1", 2025, zam_id)
+        .unwrap();
+    db.add_sport_doklad(
+        400.0,
+        "2025-05-02",
+        "Schválené",
+        "s1",
+        2025,
+        zam_id,
+        "Adam",
+        "Test",
+        "",
+        "Klub",
+        "",
+        "",
+        1,
+        1,
+    )
+    .unwrap();
+    let doklad_id = db.get_doklady(zam_id, 2025).unwrap()[0].id;
+    let sport_id = db.get_sport_doklady(zam_id, 2025).unwrap()[0].id;
+    assert!(approx_eq(db.get_doklad(doklad_id).unwrap().preplatene, 137.50));
+    assert!(approx_eq(
+        db.get_sport_doklad(sport_id).unwrap().preplatene,
+        137.50
+    ));
+
+    // Raising úväzok to 100% -> preview shows 137.50 -> 220.00, recalc updates to 220.00
+    db.edit_zamestnanec(zam_id, "Anna", "Skrátená-Nová", Some(100.0))
+        .unwrap();
+    let up_preview = db.preview_recalculate_year("doklady", zam_id, 2025).unwrap();
+    assert_eq!(up_preview.affected_count, 1);
+    assert!(approx_eq(up_preview.current_total, 137.50));
+    assert!(approx_eq(up_preview.recalculated_total, 220.00));
+    assert_eq!(
+        db.recalculate_year_vouchers("doklady", zam_id, 2025)
+            .unwrap(),
+        1
+    );
+    assert!(approx_eq(db.get_doklad(doklad_id).unwrap().preplatene, 220.00));
+
+    // Lowering úväzok to 33.33% (cap 91.66) -> preview shows 220.00 -> 91.66, recalc lowers it
+    db.edit_zamestnanec(zam_id, "Anna", "Skrátená-Nová", Some(33.33))
+        .unwrap();
+    let down_preview = db.preview_recalculate_year("doklady", zam_id, 2025).unwrap();
+    assert_eq!(down_preview.affected_count, 1);
+    assert!(approx_eq(down_preview.current_total, 220.00));
+    assert!(approx_eq(down_preview.recalculated_total, 91.66));
+    assert_eq!(
+        db.recalculate_year_vouchers("doklady", zam_id, 2025)
+            .unwrap(),
+        1
+    );
+    assert!(approx_eq(db.get_doklad(doklad_id).unwrap().preplatene, 91.66));
+
+    // Sport recalculation also lowers 137.50 -> 91.66
+    let sport_preview = db.preview_recalculate_year("sport", zam_id, 2025).unwrap();
+    assert_eq!(sport_preview.affected_count, 1);
+    assert!(approx_eq(sport_preview.recalculated_total, 91.66));
+    assert_eq!(
+        db.recalculate_year_vouchers("sport", zam_id, 2025).unwrap(),
+        1
+    );
+    assert!(approx_eq(
+        db.get_sport_doklad(sport_id).unwrap().preplatene,
+        91.66
+    ));
+}
+
+#[test]
+fn migration_v3_to_v4_backfills_uvazok_100_and_v3_backup_restores_cleanly() {
+    let temp_dir = create_temp_test_dir("v3-to-v4");
+
+    // 1) Create a v3 DB (no UvazokPercent column)
+    let v3_db_path = temp_dir.join("v3.db");
+    {
+        let conn = Connection::open(&v3_db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE Zamestnanci (
+                Meno TEXT NOT NULL,
+                Priezvisko TEXT NOT NULL,
+                ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
+                Archivovany INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE Doklady (
+                Suma NUMERIC NOT NULL,
+                Preplatene NUMERIC,
+                Datum DATE,
+                Schvalene TEXT,
+                Poznamka TEXT,
+                Rok INTEGER NOT NULL,
+                ZAM_ID INTEGER NOT NULL,
+                ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
+                FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE RESTRICT
+            );
+            CREATE TABLE SportDoklady (
+                Suma NUMERIC NOT NULL,
+                Preplatene NUMERIC NOT NULL,
+                Datum DATE,
+                Schvalene TEXT NOT NULL DEFAULT 'Čakajúce',
+                Poznamka TEXT NOT NULL DEFAULT '',
+                Rok INTEGER NOT NULL,
+                ZAM_ID INTEGER NOT NULL,
+                DietaMeno TEXT NOT NULL DEFAULT '',
+                DietaPriezvisko TEXT NOT NULL DEFAULT '',
+                DietaDatumNarodenia TEXT NOT NULL DEFAULT '',
+                OrganizaciaNazov TEXT NOT NULL DEFAULT '',
+                ObdobieOd TEXT NOT NULL DEFAULT '',
+                ObdobieDo TEXT NOT NULL DEFAULT '',
+                Clenstvo6M INTEGER NOT NULL DEFAULT 0,
+                TrvalyPobytSR INTEGER NOT NULL DEFAULT 1,
+                ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT UNIQUE,
+                FOREIGN KEY(ZAM_ID) REFERENCES Zamestnanci(ID) ON DELETE RESTRICT
+            );
+            PRAGMA user_version = 3;
+            INSERT INTO Zamestnanci (Meno, Priezvisko, Archivovany) VALUES ('Pavol', 'Tretí', 0);",
+        )
+        .unwrap();
+    }
+
+    // Keep an untouched copy of v3 for restore test
+    let v3_backup_path = temp_dir.join("v3-backup.db");
+    std::fs::copy(&v3_db_path, &v3_backup_path).unwrap();
+
+    // 2) Opening v3 DB upgrades to v4 and backfills UvazokPercent = 100.0
+    {
+        let db = Database::new(v3_db_path.clone()).unwrap();
+        assert_eq!(db.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
+        let zams = db.get_zamestnanci(None).unwrap();
+        assert_eq!(zams.len(), 1);
+        assert_eq!(zams[0].meno, "Pavol");
+        assert!(approx_eq(zams[0].uvazok_percent, 100.0));
+    }
+
+    // 3) Restoring a v3 backup into an active v4 DB succeeds and migrates UvazokPercent = 100.0
+    let active_path = temp_dir.join("active-v4.db");
+    {
+        let active_db = Database::new(active_path).unwrap();
+        active_db
+            .add_zamestnanec("Iný", "Človek", Some(50.0))
+            .unwrap();
+        active_db.restore_backup(&v3_backup_path).unwrap();
+        assert_eq!(active_db.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
+        let zams = active_db.get_zamestnanci(None).unwrap();
+        assert_eq!(zams.len(), 1);
+        assert_eq!(zams[0].meno, "Pavol");
+        assert!(approx_eq(zams[0].uvazok_percent, 100.0));
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }

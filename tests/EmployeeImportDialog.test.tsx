@@ -20,14 +20,15 @@ const samplePreview: ImportFilePreview = {
   headers: ['Meno', 'Priezvisko'],
   detectedMenoCol: 0,
   detectedPriezviskoCol: 1,
+  detectedUvazokCol: null,
   hasHeaderRow: true,
   totalRows: 5,
   rows: [
-    { rowNumber: 2, meno: 'Mária', priezvisko: 'Kováčová', status: 'valid', reason: null },
-    { rowNumber: 3, meno: 'Ján', priezvisko: 'Novák', status: 'duplicate_active', reason: 'Už existuje medzi aktívnymi' },
-    { rowNumber: 4, meno: 'Eva', priezvisko: 'Malá', status: 'duplicate_archived', reason: 'Existuje v archíve' },
-    { rowNumber: 5, meno: 'Mária', priezvisko: 'Kováčová', status: 'duplicate_in_file', reason: 'Duplicitný riadok v súbore' },
-    { rowNumber: 6, meno: 'Lenka', priezvisko: '', status: 'invalid', reason: 'Chýba priezvisko' }
+    { rowNumber: 2, meno: 'Mária', priezvisko: 'Kováčová', uvazokPercent: 100, status: 'valid', reason: null },
+    { rowNumber: 3, meno: 'Ján', priezvisko: 'Novák', uvazokPercent: 100, status: 'duplicate_active', reason: 'Už existuje medzi aktívnymi' },
+    { rowNumber: 4, meno: 'Eva', priezvisko: 'Malá', uvazokPercent: 100, status: 'duplicate_archived', reason: 'Existuje v archíve' },
+    { rowNumber: 5, meno: 'Mária', priezvisko: 'Kováčová', uvazokPercent: 100, status: 'duplicate_in_file', reason: 'Duplicitný riadok v súbore' },
+    { rowNumber: 6, meno: 'Lenka', priezvisko: '', uvazokPercent: 100, status: 'invalid', reason: 'Chýba priezvisko' }
   ],
   summary: {
     validCount: 1,
@@ -97,7 +98,7 @@ describe('EmployeeImportDialog', () => {
             ...samplePreview,
             selectedSheet: 'Brigádnici',
             totalRows: 1,
-            rows: [{ rowNumber: 2, meno: 'Filip', priezvisko: 'Lukáč', status: 'valid', reason: null }],
+            rows: [{ rowNumber: 2, meno: 'Filip', priezvisko: 'Lukáč', uvazokPercent: 100, status: 'valid', reason: null }],
             summary: {
               validCount: 1,
               duplicateActiveCount: 0,
@@ -148,6 +149,7 @@ describe('EmployeeImportDialog', () => {
         sheetName: 'Zamestnanci',
         menoCol: 0,
         priezviskoCol: 0,
+        uvazokCol: null,
         hasHeaderRow: true
       })
     )
@@ -162,6 +164,7 @@ describe('EmployeeImportDialog', () => {
         sheetName: 'Zamestnanci',
         menoCol: 0,
         priezviskoCol: 1,
+        uvazokCol: null,
         hasHeaderRow: false
       })
     )
@@ -179,9 +182,10 @@ describe('EmployeeImportDialog', () => {
       headers: ['Meno'],
       detectedMenoCol: 0,
       detectedPriezviskoCol: null,
+      detectedUvazokCol: null,
       hasHeaderRow: true,
       totalRows: 1,
-      rows: [{ rowNumber: 2, meno: 'Ján', priezvisko: '', status: 'invalid', reason: 'Chýba priezvisko' }],
+      rows: [{ rowNumber: 2, meno: 'Ján', priezvisko: '', uvazokPercent: 100, status: 'invalid', reason: 'Chýba priezvisko' }],
       summary: {
         validCount: 0,
         duplicateActiveCount: 0,
@@ -231,6 +235,7 @@ describe('EmployeeImportDialog', () => {
         sheetName: 'Zamestnanci',
         menoCol: 0,
         priezviskoCol: 1,
+        uvazokCol: null,
         hasHeaderRow: true
       })
     )
@@ -273,9 +278,10 @@ describe('EmployeeImportDialog', () => {
       headers: ['Meno', 'Oddelenie', 'Priezvisko'],
       detectedMenoCol: 0,
       detectedPriezviskoCol: 2,
+      detectedUvazokCol: null,
       hasHeaderRow: true,
       totalRows: 1,
-      rows: [{ rowNumber: 2, meno: 'Peter', priezvisko: 'Hronec', status: 'valid', reason: null }],
+      rows: [{ rowNumber: 2, meno: 'Peter', priezvisko: 'Hronec', uvazokPercent: 100, status: 'valid', reason: null }],
       summary: {
         validCount: 1,
         duplicateActiveCount: 0,
@@ -298,9 +304,10 @@ describe('EmployeeImportDialog', () => {
             headers: ['Meno', 'Priezvisko'],
             detectedMenoCol: 0,
             detectedPriezviskoCol: 1,
+            detectedUvazokCol: null,
             hasHeaderRow: true,
             totalRows: 1,
-            rows: [{ rowNumber: 2, meno: 'Filip', priezvisko: '', status: 'invalid', reason: 'Chýba priezvisko' }],
+            rows: [{ rowNumber: 2, meno: 'Filip', priezvisko: '', uvazokPercent: 100, status: 'invalid', reason: 'Chýba priezvisko' }],
             summary: {
               validCount: 0,
               duplicateActiveCount: 0,
@@ -318,9 +325,10 @@ describe('EmployeeImportDialog', () => {
             headers: ['Meno', 'Priezvisko'],
             detectedMenoCol: 0,
             detectedPriezviskoCol: 1,
+            detectedUvazokCol: null,
             hasHeaderRow: true,
             totalRows: 1,
-            rows: [{ rowNumber: 2, meno: 'Filip', priezvisko: 'Lukáč', status: 'valid', reason: null }],
+            rows: [{ rowNumber: 2, meno: 'Filip', priezvisko: 'Lukáč', uvazokPercent: 100, status: 'valid', reason: null }],
             summary: {
               validCount: 1,
               duplicateActiveCount: 0,
@@ -346,11 +354,86 @@ describe('EmployeeImportDialog', () => {
         sheetName: 'Úzky',
         menoCol: 0,
         priezviskoCol: 1,
+        uvazokCol: null,
         hasHeaderRow: true
       })
     )
     expect(await screen.findByText('Lukáč')).toBeTruthy()
     expect(screen.getByText('Na import: 1')).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Importovať (1)' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  test('auto-detects optional Úväzok column, renders Úväzok preview column, and guards against column collisions', async () => {
+    const uvazokPreview: ImportFilePreview = {
+      fileName: 'brigadnici.xlsx',
+      sheetNames: ['Brigádnici'],
+      selectedSheet: 'Brigádnici',
+      headers: ['Meno', 'Priezvisko', 'Úväzok (%)'],
+      detectedMenoCol: 0,
+      detectedPriezviskoCol: 1,
+      detectedUvazokCol: 2,
+      hasHeaderRow: true,
+      totalRows: 2,
+      rows: [
+        { rowNumber: 2, meno: 'Filip', priezvisko: 'Lukáč', uvazokPercent: 50, status: 'valid', reason: null },
+        {
+          rowNumber: 3,
+          meno: 'Zlý',
+          priezvisko: 'Úväzok',
+          uvazokPercent: 100,
+          status: 'invalid',
+          reason: 'Neplatný úväzok (povolené 0,01 – 100 %)'
+        }
+      ],
+      summary: {
+        validCount: 1,
+        duplicateActiveCount: 0,
+        duplicateArchivedCount: 0,
+        duplicateInFileCount: 0,
+        invalidCount: 1
+      }
+    }
+
+    mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'pick_import_employees_file') return uvazokPreview
+      if (cmd === 'preview_import_employees') return uvazokPreview
+      if (cmd === 'commit_import_employees') {
+        return {
+          importedCount: 1,
+          skippedDuplicateActive: 0,
+          skippedDuplicateArchived: 0,
+          skippedDuplicateInFile: 0,
+          skippedInvalid: 1
+        }
+      }
+      throw new Error(`unexpected invoke ${cmd}`)
+    })
+
+    renderDialog()
+    fireEvent.click(screen.getByRole('button', { name: 'Vybrať súbor' }))
+    expect(await screen.findByText('brigadnici.xlsx')).toBeTruthy()
+
+    const table = screen.getByRole('table')
+    expect(within(table).getByRole('columnheader', { name: 'Úväzok' })).toBeTruthy()
+    expect(within(table).getByText('50 %')).toBeTruthy()
+    expect(within(table).getByText('Neplatný úväzok (povolené 0,01 – 100 %)')).toBeTruthy()
+
+    // Selecting Meno column for Úväzok triggers collision guard
+    await selectOption('import-uvazok-col', '1. Meno')
+    expect((screen.getByRole('button', { name: 'Importovať (1)' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('Stĺpec Úväzok nesmie byť rovnaký ako stĺpec Meno alebo Priezvisko.')).toBeTruthy()
+
+    // Switch back to column 3 and commit -> sends uvazokCol: 2
+    await selectOption('import-uvazok-col', '3. Úväzok (%)')
+    fireEvent.click(screen.getByRole('button', { name: 'Importovať (1)' }))
+    await waitFor(() =>
+      expect(mockedInvoke).toHaveBeenCalledWith('commit_import_employees', {
+        sheetName: 'Brigádnici',
+        menoCol: 0,
+        priezviskoCol: 1,
+        uvazokCol: 2,
+        hasHeaderRow: true
+      })
+    )
   })
 })

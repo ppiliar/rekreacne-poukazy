@@ -307,4 +307,36 @@ describe('Doklady', () => {
     expect((screen.getByRole('button', { name: 'Upraviť doklad' }) as HTMLButtonElement).disabled).toBe(false)
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ severity: 'success' }))
   })
+
+  test('displays part-time úväzok badge, prorated 137,50 € cap, and clamps ring to 100 % when historical payout exceeds current cap', async () => {
+    const currentYear = new Date().getFullYear()
+    mockedInvoke.mockImplementation(async cmd => {
+      if (cmd === 'get_zamestnanec') {
+        return { ID: 123, Meno: 'Anna', Priezvisko: 'Polovičná', Archivovany: 0, UvazokPercent: 50, DokladyCount: 1 }
+      }
+      if (cmd === 'get_roky') return [{ Rok: currentYear }]
+      if (cmd === 'get_doklady') {
+        return [
+          {
+            ID: 1,
+            Suma: 500,
+            Preplatene: 275,
+            Datum: `${currentYear}-01-15`,
+            Schvalene: 'Schválené',
+            Poznamka: 'Pred znížením',
+            Rok: currentYear,
+            ZAM_ID: 123
+          }
+        ]
+      }
+      throw new Error(`unexpected invoke ${cmd}`)
+    })
+
+    const { container } = renderDoklady(123)
+    expect(await screen.findByText('50 %')).toBeTruthy()
+    expect(await screen.findByText('275,00 / 137,50 €')).toBeTruthy()
+    const values = Array.from(container.querySelectorAll('.dashboard .stat-row .value')).map(el => el.textContent)
+    expect(values).toEqual(['500,00 €', '275,00 €', '0,00 €'])
+    expect(screen.getByRole('progressbar', { name: /100 %/ })).toBeTruthy()
+  })
 })

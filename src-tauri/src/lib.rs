@@ -108,9 +108,9 @@ fn build_import_preview(
     extracted: ExtractedImport,
     cmd: &str,
 ) -> Result<ImportFilePreview, String> {
-    let total_rows = extracted.pairs.len();
+    let total_rows = extracted.rows.len();
     let (rows, summary) = database
-        .classify_employee_import(extracted.pairs)
+        .classify_employee_import(extracted.rows)
         .map_err(|e| map_cmd_err(cmd, e))?;
 
     Ok(ImportFilePreview {
@@ -120,6 +120,7 @@ fn build_import_preview(
         headers: extracted.headers,
         detected_meno_col: extracted.detected_meno_col,
         detected_priezvisko_col: extracted.detected_priezvisko_col,
+        detected_uvazok_col: extracted.detected_uvazok_col,
         has_header_row: extracted.has_header_row,
         total_rows,
         rows,
@@ -338,9 +339,10 @@ fn add_zamestnanec(
     db: tauri::State<'_, DbState>,
     meno: String,
     priezvisko: String,
+    uvazok_percent: Option<f64>,
 ) -> Result<(), String> {
     db.get()?
-        .add_zamestnanec(&meno, &priezvisko)
+        .add_zamestnanec(&meno, &priezvisko, uvazok_percent)
         .map_err(|e| map_cmd_err("add_zamestnanec", e))
 }
 
@@ -350,9 +352,10 @@ fn edit_zamestnanec(
     id: i32,
     meno: String,
     priezvisko: String,
+    uvazok_percent: Option<f64>,
 ) -> Result<(), String> {
     db.get()?
-        .edit_zamestnanec(id, &meno, &priezvisko)
+        .edit_zamestnanec(id, &meno, &priezvisko, uvazok_percent)
         .map_err(|e| map_cmd_err("edit_zamestnanec", e))
 }
 
@@ -883,6 +886,7 @@ async fn preview_import_employees(
     sheet_name: Option<String>,
     meno_col: usize,
     priezvisko_col: usize,
+    uvazok_col: Option<usize>,
     has_header_row: bool,
 ) -> Result<ImportFilePreview, String> {
     let database = db.get()?;
@@ -905,16 +909,20 @@ async fn preview_import_employees(
             );
             err
         })?;
-        let extracted =
-            extract_import_explicit(parsed, meno_col, priezvisko_col, has_header_row).map_err(
-                |err| {
-                    log::error!(
-                        "[preview_import_employees] Extract failed for {}: {err}",
-                        path.display()
-                    );
-                    err
-                },
-            )?;
+        let extracted = extract_import_explicit(
+            parsed,
+            meno_col,
+            priezvisko_col,
+            uvazok_col,
+            has_header_row,
+        )
+        .map_err(|err| {
+            log::error!(
+                "[preview_import_employees] Extract failed for {}: {err}",
+                path.display()
+            );
+            err
+        })?;
 
         build_import_preview(&database, extracted, "preview_import_employees")
     })
@@ -925,9 +933,16 @@ async fn preview_import_employees(
     })?
 }
 
-fn validate_import_commit_columns(meno_col: usize, priezvisko_col: usize) -> Result<(), String> {
+fn validate_import_commit_columns(
+    meno_col: usize,
+    priezvisko_col: usize,
+    uvazok_col: Option<usize>,
+) -> Result<(), String> {
     if meno_col == priezvisko_col {
         return Err("Stĺpec pre meno a priezvisko nemôže byť rovnaký.".to_string());
+    }
+    if uvazok_col == Some(meno_col) || uvazok_col == Some(priezvisko_col) {
+        return Err("Stĺpec pre úväzok sa musí líšiť od mena a priezviska.".to_string());
     }
     Ok(())
 }
@@ -939,9 +954,10 @@ async fn commit_import_employees(
     sheet_name: Option<String>,
     meno_col: usize,
     priezvisko_col: usize,
+    uvazok_col: Option<usize>,
     has_header_row: bool,
 ) -> Result<ImportCommitResult, String> {
-    validate_import_commit_columns(meno_col, priezvisko_col)?;
+    validate_import_commit_columns(meno_col, priezvisko_col, uvazok_col)?;
     let database = db.get()?;
     let pending_arc = pending_import.clone_inner();
 
@@ -962,19 +978,23 @@ async fn commit_import_employees(
             );
             err
         })?;
-        let extracted =
-            extract_import_explicit(parsed, meno_col, priezvisko_col, has_header_row).map_err(
-                |err| {
-                    log::error!(
-                        "[commit_import_employees] Extract failed for {}: {err}",
-                        path.display()
-                    );
-                    err
-                },
-            )?;
+        let extracted = extract_import_explicit(
+            parsed,
+            meno_col,
+            priezvisko_col,
+            uvazok_col,
+            has_header_row,
+        )
+        .map_err(|err| {
+            log::error!(
+                "[commit_import_employees] Extract failed for {}: {err}",
+                path.display()
+            );
+            err
+        })?;
 
         let result = database
-            .import_zamestnanci(extracted.pairs)
+            .import_zamestnanci(extracted.rows)
             .map_err(|e| map_cmd_err("commit_import_employees", e))?;
 
         if let Ok(mut guard) = pending_arc.lock() {
@@ -1214,12 +1234,21 @@ mod lib_tests {
     }
 
     #[test]
-    fn validate_import_commit_columns_rejects_equal_indices() {
+    fn validate_import_commit_columns_rejects_equal_and_colliding_indices() {
         assert_eq!(
-            validate_import_commit_columns(0, 0).unwrap_err(),
+            validate_import_commit_columns(0, 0, None).unwrap_err(),
             "Stĺpec pre meno a priezvisko nemôže byť rovnaký."
         );
-        assert!(validate_import_commit_columns(0, 1).is_ok());
+        assert_eq!(
+            validate_import_commit_columns(0, 1, Some(0)).unwrap_err(),
+            "Stĺpec pre úväzok sa musí líšiť od mena a priezviska."
+        );
+        assert_eq!(
+            validate_import_commit_columns(0, 1, Some(1)).unwrap_err(),
+            "Stĺpec pre úväzok sa musí líšiť od mena a priezviska."
+        );
+        assert!(validate_import_commit_columns(0, 1, None).is_ok());
+        assert!(validate_import_commit_columns(0, 1, Some(2)).is_ok());
     }
 
     #[test]

@@ -11,16 +11,18 @@ import { UiTextarea } from './ui/UiTextarea'
 import { confirmService } from '../utils/confirm'
 import { formatDate, parseDate } from '../utils/dateFormat'
 import {
-  MAX_PREPLATENIE,
-  MAX_PREPLATENIE_CENTS,
   PREPLATENIE_RATE_PERCENT,
+  computeAnnualLimit,
+  computeAnnualLimitCents,
   computePreplatene,
+  formatUvazokPercent,
   fromCents,
+  normalizeUvazokPercent,
   toCents
 } from '../utils/money'
 import { formatDecimal, parseDecimal } from '../utils/numberFormat'
 import { toastService } from '../utils/toast'
-import type { ApprovalStatus, Doklad, ViewName } from '../types/models'
+import type { ApprovalStatus, Doklad, ViewName, Zamestnanec } from '../types/models'
 
 export interface DokladyAddProps {
   compData?: number | string
@@ -135,22 +137,46 @@ export function DokladyAdd({ compData, onSwitch }: DokladyAddProps) {
     }
   }, [isValidZamId, zamId, rok])
 
-  const [employeeName] = useState(() => {
+  const [employeeName, setEmployeeName] = useState(() => {
     const emp = getUiState().currentEmployee
     if (!emp || emp.ID !== zamId) return ''
     return `${emp.Meno} ${emp.Priezvisko}`.trim()
   })
+  const [employeeUvazok, setEmployeeUvazok] = useState<number>(() => {
+    const emp = getUiState().currentEmployee
+    if (!emp || emp.ID !== zamId) return 100
+    return normalizeUvazokPercent(emp.UvazokPercent)
+  })
+
+  useEffect(() => {
+    if (!isValidZamId) return
+    let cancelled = false
+    invoke<Zamestnanec>('get_zamestnanec', { id: zamId })
+      .then(emp => {
+        if (cancelled || !emp) return
+        setEmployeeName(`${emp.Meno} ${emp.Priezvisko}`.trim())
+        setEmployeeUvazok(normalizeUvazokPercent(emp.UvazokPercent))
+      })
+      .catch(() => {
+        // Fallback to AppContext currentEmployee state
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isValidZamId, zamId])
 
   const effectiveExistingSum = isRokValid && !existingLoadError ? existingPreplateneSum : 0
+  const annualLimitCents = useMemo(() => computeAnnualLimitCents(employeeUvazok), [employeeUvazok])
+  const annualLimit = useMemo(() => computeAnnualLimit(employeeUvazok), [employeeUvazok])
 
   const preplatene = useMemo(
-    () => computePreplatene(suma, effectiveExistingSum, schvalene),
-    [suma, effectiveExistingSum, schvalene]
+    () => computePreplatene(suma, effectiveExistingSum, schvalene, employeeUvazok),
+    [suma, effectiveExistingSum, schvalene, employeeUvazok]
   )
 
   const remainingCents = useMemo(
-    () => Math.max(0, MAX_PREPLATENIE_CENTS - toCents(effectiveExistingSum)),
-    [effectiveExistingSum]
+    () => Math.max(0, annualLimitCents - toCents(effectiveExistingSum)),
+    [annualLimitCents, effectiveExistingSum]
   )
 
   const requestedCents = useMemo(() => {
@@ -160,18 +186,27 @@ export function DokladyAdd({ compData, onSwitch }: DokladyAddProps) {
   }, [suma])
 
   const remainingLimitFormatted = useMemo(() => formatDecimal(fromCents(remainingCents)), [remainingCents])
-  const maxPreplatenieFormatted = useMemo(() => formatDecimal(MAX_PREPLATENIE), [])
+  const maxPreplatenieFormatted = useMemo(() => formatDecimal(annualLimit), [annualLimit])
 
-  const capNotice = useMemo(() => {
-    if (!isRokValid || existingLoadError || schvalene === 'Zamietnuté') return null
-    if (remainingCents === 0) {
-      return `Ročný limit ${maxPreplatenieFormatted} € za rok ${rok} je už vyčerpaný – preplatenie bude 0,00 €.`
+  const preplateneHint: { text: string; warn: boolean } | null = (() => {
+    if (existingLoadError || !isRokValid) return null
+    if (remainingCents <= 0) {
+      return {
+        text: `Ročný limit za rok ${rok} (${maxPreplatenieFormatted} €) je vyčerpaný – preplatí sa 0,00 €`,
+        warn: true
+      }
     }
-    if (requestedCents > remainingCents) {
-      return `55 % zo sumy (${formatDecimal(fromCents(requestedCents))} €) presahuje zostávajúci ročný limit – preplatené je obmedzené na ${remainingLimitFormatted} €.`
+    if (schvalene !== 'Zamietnuté' && toCents(suma) > 0 && requestedCents > remainingCents) {
+      return {
+        text: `Krátené na zostávajúci limit ${remainingLimitFormatted} € (55 % by bolo ${formatDecimal(fromCents(requestedCents))} €)`,
+        warn: true
+      }
     }
-    return null
-  }, [isRokValid, existingLoadError, schvalene, remainingCents, requestedCents, maxPreplatenieFormatted, rok, remainingLimitFormatted])
+    return {
+      text: `Zostáva z limitu ${rok}: ${remainingLimitFormatted} €`,
+      warn: false
+    }
+  })()
 
   const datumYear = useMemo(() => {
     const parsed = parseDate(datum)
@@ -301,8 +336,15 @@ export function DokladyAdd({ compData, onSwitch }: DokladyAddProps) {
         <div className="form-container">
           <h1 className="form-title">Pridať doklad</h1>
           {employeeName && (
-            <p className="form-subtitle">
-              Zamestnanec: <strong>{employeeName}</strong>
+            <p className="form-subtitle" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span>
+                Zamestnanec: <strong>{employeeName}</strong>
+              </span>
+              {employeeUvazok < 100 && (
+                <span className="uvazok-badge" title={`Úväzok: ${formatUvazokPercent(employeeUvazok)}`}>
+                  {formatUvazokPercent(employeeUvazok)}
+                </span>
+              )}
             </p>
           )}
 
@@ -371,12 +413,11 @@ export function DokladyAdd({ compData, onSwitch }: DokladyAddProps) {
                 />
                 {existingLoadError ? (
                   <small className="field-error">{existingLoadError}</small>
-                ) : isRokValid ? (
-                  <small className="field-hint">
-                    Zostávajúci ročný limit za rok {rok}: {remainingLimitFormatted} € z {maxPreplatenieFormatted} €
+                ) : preplateneHint ? (
+                  <small className={preplateneHint.warn ? 'field-hint field-hint--warn' : 'field-hint'}>
+                    {preplateneHint.text}
                   </small>
                 ) : null}
-                {capNotice && <small className="field-hint field-hint--warn">{capNotice}</small>}
               </div>
             </div>
 
