@@ -1,6 +1,6 @@
 # Rekreačné poukazy
 
-Tauri v2 desktopová aplikácia na evidenciu rekreačných a športových poukazov pre zamestnancov.
+Windows desktopová aplikácia na evidenciu rekreačných a športových poukazov pre zamestnancov.
 
 ## Technológie
 
