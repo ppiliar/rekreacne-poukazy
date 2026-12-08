@@ -23,6 +23,7 @@ import {
   toCents
 } from '../utils/money'
 import { parseDecimal } from '../utils/numberFormat'
+import { createSeedDataset } from './seed'
 
 const VALID_STATUSES = new Set<ApprovalStatus>(['Schválené', 'Čakajúce', 'Zamietnuté'])
 const ARCHIVED_EDIT_ERROR = 'Nie je možné upravovať doklady archivovaného zamestnanca. Najprv ho obnovte.'
@@ -36,14 +37,19 @@ interface BackupSnapshot {
   sportDoklady: SportDoklad[]
 }
 
-let nextEmployeeId = 1
-const zamestnanci: Zamestnanec[] = []
+const shouldSeedFromQuery =
+  typeof window !== 'undefined' &&
+  ['1', 'true'].includes(new URLSearchParams(window.location.search).get('seed') ?? '')
+const initialSeed = shouldSeedFromQuery ? createSeedDataset() : null
 
-let nextDokladId = 1
-const doklady: Doklad[] = []
+let nextEmployeeId = initialSeed ? initialSeed.nextEmployeeId : 1
+const zamestnanci: Zamestnanec[] = initialSeed ? [...initialSeed.zamestnanci] : []
 
-let nextSportDokladId = 1
-const sportDoklady: SportDoklad[] = []
+let nextDokladId = initialSeed ? initialSeed.nextDokladId : 1
+const doklady: Doklad[] = initialSeed ? [...initialSeed.doklady] : []
+
+let nextSportDokladId = initialSeed ? initialSeed.nextSportDokladId : 1
+const sportDoklady: SportDoklad[] = initialSeed ? [...initialSeed.sportDoklady] : []
 
 let savedBackupSnapshot: BackupSnapshot | null = null
 let pendingRestoreFile: string | null = null

@@ -486,3 +486,56 @@ test('part-time úväzok prorates annual cap to 137,50 € and warns on current-
   await expect(updatedRow.locator('.uvazok-badge')).toHaveText('50 %')
   await expect(updatedRow).toContainText('137,50 €')
 })
+
+test('yearly report print layout preserves top and bottom margins on every page', async ({ page }) => {
+  await page.goto('/?seed=1')
+
+  await expect(page.locator('main tbody tr')).toHaveCount(50)
+
+  await page.getByRole('button', { name: 'Reporty' }).click()
+
+  const printRows = page.locator('.print-only .print-table tbody tr')
+  await expect(printRows).toHaveCount(46) // 45 approved rows + Celkom row
+
+  await page.emulateMedia({ media: 'print' })
+
+  const printMetrics = await page.evaluate(() => {
+    const printOnly = document.querySelector('.print-only')
+    const frameHead = document.querySelector('.print-page-frame > thead')
+    const frameFoot = document.querySelector('.print-page-frame > tfoot')
+    const topSpacer = document.querySelector('.print-page-margin-top')
+    const bottomSpacer = document.querySelector('.print-page-margin-bottom')
+
+    if (!printOnly || !frameHead || !frameFoot || !topSpacer || !bottomSpacer) {
+      return null
+    }
+
+    const printStyle = getComputedStyle(printOnly)
+    const headStyle = getComputedStyle(frameHead)
+    const footStyle = getComputedStyle(frameFoot)
+
+    return {
+      printDisplay: printStyle.display,
+      paddingLeft: Number.parseFloat(printStyle.paddingLeft),
+      paddingRight: Number.parseFloat(printStyle.paddingRight),
+      headDisplay: headStyle.display,
+      footDisplay: footStyle.display,
+      topHeight: topSpacer.getBoundingClientRect().height,
+      bottomHeight: bottomSpacer.getBoundingClientRect().height
+    }
+  })
+
+  expect(printMetrics).not.toBeNull()
+  expect(printMetrics!.printDisplay).toBe('block')
+  expect(printMetrics!.paddingLeft).toBeGreaterThanOrEqual(45)
+  expect(printMetrics!.paddingRight).toBeGreaterThanOrEqual(45)
+  expect(printMetrics!.headDisplay).toBe('table-header-group')
+  expect(printMetrics!.footDisplay).toBe('table-footer-group')
+  expect(printMetrics!.topHeight).toBeGreaterThanOrEqual(40)
+  expect(printMetrics!.bottomHeight).toBeGreaterThanOrEqual(40)
+
+  const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true })
+  const pdfText = pdfBuffer.toString('latin1')
+  const pageCount = (pdfText.match(/\/Type\s*\/Page\b/g) ?? []).length
+  expect(pageCount).toBeGreaterThanOrEqual(2)
+})
