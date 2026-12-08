@@ -13,6 +13,8 @@
     "preview": "vite preview",
     "lint": "oxlint --deny-warnings",
     "typecheck": "tsc --noEmit",
+    "check": "node scripts/pre-push.mjs",
+    "hooks:install": "git config core.hooksPath .githooks",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
     "test:e2e": "playwright test",
