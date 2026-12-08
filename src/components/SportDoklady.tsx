@@ -20,6 +20,7 @@ import { UiProgressRing } from './ui/UiProgressRing'
 import { UiSelect } from './ui/UiSelect'
 import { UiTag } from './ui/UiTag'
 import { UiTooltip } from './ui/UiTooltip'
+import { PrintPageFrame } from './ui/PrintPageFrame'
 import { confirmService } from '../utils/confirm'
 import { formatDate, formatDateDisplay, formatDateRange, parseDate } from '../utils/dateFormat'
 import {
@@ -843,7 +844,7 @@ export function SportDoklady({ compData, onSwitch }: SportDokladyProps) {
         </div>
       </main>
 
-      <section className="print-only" aria-hidden="true">
+      <PrintPageFrame>
         <div className="print-header">
           <div className="print-title">Športová činnosť dieťaťa – doklady</div>
           <div className="print-meta">
@@ -900,7 +901,7 @@ export function SportDoklady({ compData, onSwitch }: SportDokladyProps) {
             ))}
           </tbody>
         </table>
-      </section>
+      </PrintPageFrame>
     </div>
   )
 }

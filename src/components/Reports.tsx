@@ -6,6 +6,7 @@ import { ThemeToggle } from './ThemeToggle'
 import { UiButton } from './ui/UiButton'
 import { UiDataTable, type TableColumn } from './ui/UiDataTable'
 import { UiSelect } from './ui/UiSelect'
+import { PrintPageFrame } from './ui/PrintPageFrame'
 import { fromCents, toCents } from '../utils/money'
 import { formatDecimal } from '../utils/numberFormat'
 import { pluralizeSk } from '../utils/text'
@@ -492,7 +493,7 @@ export function Reports({ onSwitch }: ReportsProps) {
         ) : null}
       </main>
 
-      <section className="print-only" aria-hidden="true">
+      <PrintPageFrame>
         <div className="print-header">
           <div className="print-title">{printTitle}</div>
           <div className="print-meta">
@@ -536,7 +537,7 @@ export function Reports({ onSwitch }: ReportsProps) {
             </tr>
           </tbody>
         </table>
-      </section>
+      </PrintPageFrame>
     </div>
   )
 }

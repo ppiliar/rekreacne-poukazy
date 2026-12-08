@@ -19,6 +19,7 @@ import { UiProgressRing } from './ui/UiProgressRing'
 import { UiSelect } from './ui/UiSelect'
 import { UiTag } from './ui/UiTag'
 import { UiTooltip } from './ui/UiTooltip'
+import { PrintPageFrame } from './ui/PrintPageFrame'
 import { confirmService } from '../utils/confirm'
 import { formatDate, formatDateDisplay, parseDate } from '../utils/dateFormat'
 import {
@@ -740,7 +741,7 @@ export function Doklady({ compData, onSwitch }: DokladyProps) {
         </div>
       </main>
 
-      <section className="print-only" aria-hidden="true">
+      <PrintPageFrame>
         <div className="print-header">
           <div className="print-title">Rekreačné poukazy – doklady</div>
           <div className="print-meta">
@@ -791,7 +792,7 @@ export function Doklady({ compData, onSwitch }: DokladyProps) {
             ))}
           </tbody>
         </table>
-      </section>
+      </PrintPageFrame>
     </div>
   )
 }

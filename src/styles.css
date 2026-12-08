@@ -1468,10 +1468,36 @@ b {
 
   .print-only {
     display: block;
-    padding: 12mm 14mm;
+    padding: 0 14mm;
     color: #000;
     background: #fff;
     overflow: visible !important;
+  }
+
+  .print-page-frame {
+    width: 100%;
+    border-collapse: collapse;
+    border: 0;
+  }
+
+  .print-page-frame > thead {
+    display: table-header-group;
+  }
+
+  .print-page-frame > tfoot {
+    display: table-footer-group;
+  }
+
+  .print-page-frame > thead > tr > td,
+  .print-page-frame > tbody > tr > td,
+  .print-page-frame > tfoot > tr > td {
+    padding: 0;
+    border: 0;
+  }
+
+  .print-page-margin-top,
+  .print-page-margin-bottom {
+    height: 12mm;
   }
 
   .print-header {
