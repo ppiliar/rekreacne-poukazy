@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 function parseSkDecimal(text: string | null | undefined): number {
   const raw = String(text ?? '').trim()
@@ -535,7 +536,36 @@ test('yearly report print layout preserves top and bottom margins on every page'
   expect(printMetrics!.bottomHeight).toBeGreaterThanOrEqual(40)
 
   const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true })
-  const pdfText = pdfBuffer.toString('latin1')
-  const pageCount = (pdfText.match(/\/Type\s*\/Page\b/g) ?? []).length
-  expect(pageCount).toBeGreaterThanOrEqual(2)
+  const pdfDoc = await getDocument({ data: new Uint8Array(pdfBuffer), verbosity: 0 }).promise
+  expect(pdfDoc.numPages).toBeGreaterThanOrEqual(2)
+
+  // Verify every rendered PDF page preserves ~12mm (34pt) top/bottom and ~14mm (39.7pt) left margins
+  for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+    const pdfPage = await pdfDoc.getPage(pageNum)
+    const viewport = pdfPage.getViewport({ scale: 1 })
+    const textContent = await pdfPage.getTextContent()
+
+    const positionedItems = textContent.items.filter(
+      (item): item is Extract<(typeof textContent.items)[number], { str: string }> =>
+        'str' in item && item.str.trim().length > 0 && Array.isArray(item.transform)
+    )
+    expect(positionedItems.length).toBeGreaterThan(0)
+
+    const minX = Math.min(...positionedItems.map(item => item.transform[4]))
+    const minY = Math.min(...positionedItems.map(item => item.transform[5]))
+    const maxTopY = Math.max(...positionedItems.map(item => item.transform[5] + (item.height || 0)))
+
+    expect(minX).toBeGreaterThanOrEqual(34)
+    expect(minY).toBeGreaterThanOrEqual(30)
+    expect(maxTopY).toBeLessThanOrEqual(viewport.height - 30)
+
+    if (pageNum === 2) {
+      // Chromium PDF text runs can split around diacritics (e.g. "Po č et"), so compare without spaces
+      const page2CompactText = positionedItems.map(item => item.str).join('').replace(/\s+/g, '')
+      expect(page2CompactText).toContain('Priezvisko')
+      expect(page2CompactText).toContain('Meno')
+      expect(page2CompactText).toContain('Preplatené')
+      expect(page2CompactText).toContain('Početdokladov')
+    }
+  }
 })
